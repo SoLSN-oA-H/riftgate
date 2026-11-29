@@ -26,7 +26,8 @@ namespace RiftgateClient
         readonly LinkLabel lnkCopy = new LinkLabel();
         string speedText;   // 最後の速度テストの結果（コピー用）
         bool testing;
-        readonly LinkLabel lnkChange = new LinkLabel(), lnkLang = new LinkLabel(), lnkLog = new LinkLabel();
+        readonly LinkLabel lnkChange = new LinkLabel(), lnkLog = new LinkLabel();
+        readonly ComboBox cboLang = new ComboBox();   // 表示の言語（日本語・中文・English・한국어）
         readonly CheckBox chkAuto = new CheckBox(), chkTun = new CheckBox(), chkGame = new CheckBox();
         readonly Timer watch = new Timer { Interval = 5000 };
         bool tunActive;   // 今のつながりが全局モードか
@@ -40,7 +41,8 @@ namespace RiftgateClient
         int wantExit = -1;
         DateTime wantAt;
         DateTime? wantPrevHome;
-        readonly Timer infoTimer = new Timer { Interval = 5 * 60 * 1000 };
+        readonly Timer infoTimer = new Timer { Interval = 60 * 1000 };   // 1 分ごと（サーバーの引っ越しに早く気づくため）
+        DateTime movedAt = DateTime.MinValue;   // サーバーの引っ越しで、自動でつなぎ直した時刻
         int infoTicks;
         UsageInfo usage;          // 最後に読んだ今月の使用量
         UpdateInfo readyUpdate;   // ダウンロードして確かめ済みの新しい版
@@ -59,6 +61,8 @@ namespace RiftgateClient
             ClientSize = new Size(440, 464);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
+            Theme.SetMode(S.ThemeMode);
+            Theme.Use(this, RefreshUi);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             Build();
@@ -134,7 +138,7 @@ namespace RiftgateClient
                 if (exitSending) { RefreshUi(); return; }
                 if (ExitPending || (usage?.Queue ?? 0) > 0)
                 {
-                    if (exitTicks % 20 == 0 && connected && !busy) RefreshInfo(false);   // 20 秒ごとにサーバーに聞く
+                    if (exitTicks % 10 == 0 && connected && !busy) RefreshInfo(false);   // 10 秒ごとにサーバーに聞く
                     RefreshUi();   // 待っている秒数を進める
                     return;
                 }
@@ -179,12 +183,26 @@ namespace RiftgateClient
                 if (err != null) MessageBox.Show(this, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             };
 
-            lnkLang.SetBounds(20, 430, 100, 24);
-            lnkLang.LinkClicked += (o, e) => { L.Lang = L.Lang == "zh" ? "ja" : "zh"; S.Lang = L.Lang; S.Save(); ApplyLang(); RefreshUi(); };
-            lnkUpdate.SetBounds(120, 430, 220, 24);
+            cboLang.SetBounds(20, 427, 104, 26);
+            cboLang.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboLang.Items.AddRange(L.LangNames);
+            cboLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Langs, L.Lang));
+            cboLang.SelectedIndexChanged += (o, e) =>
+            {
+                var lang = L.Langs[Math.Max(0, cboLang.SelectedIndex)];
+                if (lang == L.Lang) return;
+                L.Lang = lang; S.Lang = lang; S.Save();
+                ApplyLang(); RefreshUi();
+            };
+            // 画面の明るさ（左クリック：明るい ↔ 暗い、右クリック：Windows に合わせる）
+            var btnTheme = Theme.ToggleButton(L.T, m => { lock (S) { S.ThemeMode = m; S.Save(); } });
+            btnTheme.SetBounds(130, 427, 28, 26);
+            btnTheme.Font = new Font("Segoe UI Symbol", 10f);
+            Controls.Add(btnTheme);
+            lnkUpdate.SetBounds(160, 430, 216, 24);   // 「アップデート（新しい版あり）」の太字が収まる幅
             lnkUpdate.TextAlign = ContentAlignment.TopCenter;
             lnkUpdate.LinkClicked += (o, e) => CheckUpdate();
-            lnkLog.SetBounds(340, 430, 80, 24);
+            lnkLog.SetBounds(376, 430, 44, 24);
             lnkLog.TextAlign = ContentAlignment.TopRight;
             // ログはメモ帳（Windows のもの）で開く。関連付けに任せない（管理者のときに、ほかのアプリを管理者で開かないように）
             lnkLog.LinkClicked += (o, e) =>
@@ -193,10 +211,10 @@ namespace RiftgateClient
                 catch { }
             };
 
-            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lnkChange, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, lnkLang, lnkUpdate, lnkLog });
+            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lnkChange, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
 
-            // つないでいる間は 5 分ごとに使用量を読み、1 時間ごとに新しい版を確かめる
-            infoTimer.Tick += (o, e) => { if (connected && !busy) RefreshInfo(++infoTicks % 12 == 0); };
+            // つないでいる間は 1 分ごとに使用量（とサーバーの引っ越し先）を読み、1 時間ごとに新しい版を確かめる
+            infoTimer.Tick += (o, e) => { if (connected && !busy) RefreshInfo(++infoTicks % 60 == 0); };
             infoTimer.Start();
 
             tray.Icon = Icon ?? SystemIcons.Application;
@@ -230,7 +248,7 @@ namespace RiftgateClient
             lnkCopy.Text = L.T("結果をコピー");
             lblSpeed.Font = new Font(L.FontName, 9f);
             lnkExit.Font = new Font(L.FontName, 9f);   // 長い状態の文も 1 行に収まるように
-            lnkLang.Text = L.Lang == "zh" ? "日本語" : "中文";
+            cboLang.Font = new Font("Segoe UI", 9.5f);   // 言語の名前は、どの言語でも同じ字体で出す
             var menu = new ContextMenuStrip();
             menu.Items.Add(L.T("開く"), null, (o, e) => ShowFromTray());
             var back = menu.Items.Add(L.T("前の版に戻す"), null, (o, e) => Rollback());
@@ -248,7 +266,7 @@ namespace RiftgateClient
             lblUsage.Visible = hasLink && usage != null;
             if (usage != null)
                 lblUsage.Text = L.T("今月の使用量：") + FmtSize(usage.Used) + " / " + FmtSize(usage.Cap) +
-                                (usage.Updated is DateTime u ? "（" + u.ToString(u.Date == DateTime.Today ? "HH:mm" : "MM/dd HH:mm") + " " + L.T("時点") + "）" : "");   // 今日なら時刻だけ（幅に収まるように）
+                                (usage.Updated is DateTime u ? string.Format(L.T("（{0} 時点）"), u.ToString(u.Date == DateTime.Today ? "HH:mm" : "MM/dd HH:mm")) : "");   // 今日なら時刻だけ（幅に収まるように）
             // ゲームの中の動画の出口：新しいサーバー（時刻と動画用の ID を返す）のときだけ出す
             lnkExit.Visible = hasLink && usage?.Video != null && usage.Now != null;
             lnkExit.Enabled = connected && !busy && !exitSending;
@@ -269,7 +287,7 @@ namespace RiftgateClient
                 case "on":
                     SetStatus(L.T("● 接続しています"), Color.SeaGreen,
                         (tunActive ? L.T("PC の全部のアプリ（Discord など）が中継を通ります。") : L.T("ブラウザで YouTube などが見られます。")) + "\n" +
-                        L.T("中国のサイトは中継を通さず、そのままつながります。"));
+                        (DateTime.UtcNow - movedAt < TimeSpan.FromMinutes(10) ? L.T("サーバーが新しくなったので、自動で切り替えました。") : L.T("中国のサイトは中継を通さず、そのままつながります。")));
                     break;
                 // 全局モードを始められなかったときは、その理由（notice）を出す
                 case "ng": SetStatus(L.T("● つながりません"), Color.Firebrick, notice ?? L.T("サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。")); break;
@@ -283,17 +301,18 @@ namespace RiftgateClient
             lblSpeed.Visible = connected && (testing || speedText != null);
             lnkCopy.Visible = connected && speedText != null && !testing;
             if (testing) lblSpeed.Text = L.T("測っています…（20 秒ほど）");
-            btnConnect.BackColor = connected ? Color.WhiteSmoke : Color.FromArgb(0x1E, 0x88, 0x5A);
-            btnConnect.ForeColor = connected ? Color.Black : Color.White;
+            btnConnect.Tag = "keep";   // 色はここで決める（ダークモードの色付けでは変えない）
+            btnConnect.BackColor = connected ? Theme.ButtonBack : Color.FromArgb(0x1E, 0x88, 0x5A);
+            btnConnect.ForeColor = connected ? Theme.Fore : Color.White;
             btnConnect.FlatStyle = FlatStyle.Flat;
-            btnConnect.FlatAppearance.BorderColor = Color.Silver;
-            if (!btnConnect.Enabled) { btnConnect.BackColor = Color.Gainsboro; btnConnect.ForeColor = Color.Gray; }
+            btnConnect.FlatAppearance.BorderColor = Theme.Dark ? Color.FromArgb(90, 90, 90) : Color.Silver;
+            if (!btnConnect.Enabled) { btnConnect.BackColor = Theme.DisabledBack; btnConnect.ForeColor = Theme.DisabledFore; }
         }
 
         void SetStatus(string title, Color c, string detail)
         {
             lblStatus.Text = title;
-            lblStatus.ForeColor = c;
+            lblStatus.ForeColor = Theme.Fix(c);
             lblDetail.Text = detail;
             var tip = L.T("Riftgate") + " - " + title.TrimStart('●', ' ');
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
@@ -327,6 +346,7 @@ namespace RiftgateClient
             Task.Run(() =>
             {
                 int ms = -1, port = 0;
+                bool? reach = null;   // つながらなかったとき：サーバー（443 番）まで届いたか
                 try
                 {
                     // ポートは使う直前に空きを確かめる（ほかのプログラムが先に使っていたら、そこに通信を流さない）
@@ -346,7 +366,7 @@ namespace RiftgateClient
                         for (int level = start; level < Xray.LeakLevels.Length; level++)
                         {
                             if (level > start) System.Threading.Thread.Sleep(3000);   // 前の仮想ネットワークカードが消えるのを待つ
-                            xray.Start(Xray.TunConfig(link, port, level, S.VideoUuid));
+                            xray.Start(Xray.TunConfig(link, port, level, S.VideoUuid, S.HomeApps, S.HomeSites));
                             bool ready = Net.WaitTunReady(() => xray.Running, 15000);  // 通信が TUN を通る状態になるまで待つ
                             var err = xray.LastError ?? "";
                             if (ready)
@@ -360,7 +380,7 @@ namespace RiftgateClient
                     }
                     else
                     {
-                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid));
+                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid, S.HomeApps, S.HomeSites));
                         System.Threading.Thread.Sleep(800);
                     }
                     // 自分の xray が動いていて、そのポートを使っていることを確かめてから試す
@@ -368,6 +388,12 @@ namespace RiftgateClient
                     if (!xray.Running) ms = -1;
                 }
                 catch (Exception ex) { Log.Write("connect: " + ex.Message); }
+                if (ms <= 0 && !(tun && !string.IsNullOrEmpty(xray.LastError)))
+                {
+                    // 届かない：サーバーが無い・止まっている・IP が変わった。届く：リンクが古い・削除された・上限
+                    reach = Net.TcpRtt(link.Host, link.Port, tun, 2) >= 0;
+                    Log.Write("connect failed: server " + (reach == true ? "reachable" : "unreachable"));
+                }
                 BeginInvoke((Action)(() =>
                 {
                     busy = false;
@@ -397,11 +423,20 @@ namespace RiftgateClient
                     {
                         xray.Stop();
                         state = "ng";
-                        notice = tun && !string.IsNullOrEmpty(xray.LastError) ? L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。") : null;
+                        notice = tun && !string.IsNullOrEmpty(xray.LastError) ? L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。") : FailText(reach);
                     }
                     RefreshUi();
                 }));
             });
+        }
+
+        string FailText(bool? reach)
+        {
+            if (reach == false) return L.T("サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。");
+            if (reach == null) return null;
+            bool overCap = S.LastMonth == DateTime.UtcNow.ToString("yyyy-MM") && S.LastCap > 0 && S.LastUsed >= S.LastCap;
+            return overCap ? L.T("サーバーには届きましたが、断られました。今月の上限に達したのかもしれません（来月に戻ります）。")
+                           : L.T("サーバーには届きましたが、断られました。リンクが古いのかもしれません。新しいリンクを友達にもらってください。");
         }
 
         // 送ったお願いが、まだホストの PC で反映されていない（6 分たったらあきらめる）
@@ -420,7 +455,7 @@ namespace RiftgateClient
             {
                 if (!usage.HostOn) return L.T("ゲーム動画（yt-dlp）：友達の PC が切れています");
                 var w = DateTime.UtcNow - wantAt;   // 待っている時間（止まっていないことがわかるように、秒まで出す）
-                return string.Format(L.T("ゲーム動画（yt-dlp）：切替中 {0}（最大 3 分）"), (int)w.TotalMinutes + ":" + w.Seconds.ToString("00"));
+                return string.Format(L.T("ゲーム動画（yt-dlp）：切替中 {0}（1 分ほど）"), (int)w.TotalMinutes + ":" + w.Seconds.ToString("00"));
             }
             if (usage.HomeActive)
                 return string.Format(L.T(usage.Waiting > 0 ? "ゲーム動画（yt-dlp）：友達の家、あと {0}・待ちあり" : "ゲーム動画（yt-dlp）：友達の家、あと {0}"),
@@ -482,14 +517,20 @@ namespace RiftgateClient
         // サーバーのお知らせ係から受け取った「ゲームの動画用の ID」を覚える（次につなぐときから使う）
         void LearnVideo(UsageInfo u)
         {
-            if (u?.Video == null || u.Video == S.VideoUuid) return;
+            if (u == null) return;
             lock (S)
             {
-                S.VideoUuid = u.Video;
-                S.Save();
+                if (u.Video != null && u.Video != S.VideoUuid) { S.VideoUuid = u.Video; S.Save(); Log.Write("video id updated"); }
+                // 家から出すサイトとアプリ（ホストが変えたら、次につなぐときから使う）
+                if (u.Sites != null && u.Apps != null && !(Same(u.Sites, S.HomeSites) && Same(u.Apps, S.HomeApps)))
+                {
+                    S.HomeSites = u.Sites; S.HomeApps = u.Apps; S.Save();
+                    Log.Write("home lists updated: " + u.Sites.Count + " sites, " + u.Apps.Count + " apps");
+                }
             }
-            Log.Write("video id updated");
         }
+
+        static bool Same(System.Collections.Generic.List<string> a, System.Collections.Generic.List<string> b) => b != null && a.Count == b.Count && System.Linq.Enumerable.SequenceEqual(a, b);
 
         // 100 GB 以上は小数をつけない（使用量の行が画面の幅に収まるように）
         static string FmtSize(long b) => b >= 100_000_000_000 ? (b / 1e9).ToString("0") + " GB" : b >= 1_000_000_000 ? (b / 1e9).ToString("0.0") + " GB" : (b / 1e6).ToString("0") + " MB";
@@ -504,6 +545,7 @@ namespace RiftgateClient
             {
                 var u = Info.Usage(port, link.Id);
                 LearnVideo(u);
+                var moveTo = u?.MoveLink != null ? Info.Move(link, u.MoveLink, u.MoveSig) : null;
                 UpdateInfo ready = null;
                 if (checkUpdate && !updating)
                 {
@@ -513,12 +555,35 @@ namespace RiftgateClient
                 }
                 BeginInvoke((Action)(() =>
                 {
-                    if (u != null) usage = u;
+                    if (u != null)
+                    {
+                        usage = u;
+                        var month = DateTime.UtcNow.ToString("yyyy-MM");
+                        if (S.LastUsed != u.Used || S.LastCap != u.Cap || S.LastMonth != month)
+                        {
+                            lock (S) { S.LastUsed = u.Used; S.LastCap = u.Cap; S.LastMonth = month; S.Save(); }
+                        }
+                    }
+                    if (moveTo != null && connected && !busy && VlessLink.Parse(S.Link)?.Host == link.Host) { MoveServer(u.MoveLink); return; }
                     if (usage != null && (usage.HomeActive || usage.Queue > 0) && !exitTimer.Enabled) exitTimer.Start();
                     if (ready != null) readyUpdate = ready;
                     RefreshUi();
                 }));
             });
+        }
+
+        // ホストが IP を変えた：新しいリンクに入れ替えて、つなぎ直す（古いサーバーはこのあと消される）
+        void MoveServer(string newLink)
+        {
+            Log.Write("server moved: reconnecting with the new link");
+            Disconnect();
+            S.Link = newLink;
+            S.Save();
+            usage = null;
+            movedAt = DateTime.UtcNow;
+            state = "off";
+            Connect();
+            RefreshUi();
         }
 
         // 「アップデート」：つないでいなくても、裏で一時的に中継を通して新しい版を確かめ、ダウンロードする（Windows の設定は変えない）

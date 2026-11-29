@@ -37,7 +37,7 @@ namespace Riftgate
                 string msg = text;
                 try { var o = Json.Obj(text); if (o.ContainsKey("error")) msg = o["error"].ToString(); } catch { }
                 if ((int)res.StatusCode == 401)
-                    throw new Exception("API キーが正しくないか、この PC の IP からの API 利用が許可されていません（Vultr の API 設定の Access Control を確認）。");
+                    throw new Exception(L.T("API キーが正しくないか、この PC の IP からの API 利用が許可されていません（Vultr の API 設定の Access Control を確認）。"));
                 throw new Exception("Vultr: " + (int)res.StatusCode + " " + msg);
             }
             return string.IsNullOrWhiteSpace(text) ? new Dictionary<string, object>() : Json.Obj(text);
@@ -79,7 +79,7 @@ namespace Riftgate
                           + Convert.ToDouble(cur["gb_out"].ToString(), System.Globalization.CultureInfo.InvariantCulture);
                 return (long)(gb * 1e9);
             }
-            catch (Exception ex) { Log.Write("アカウントの通信量が読めませんでした（サーバーの分で代わりに計算）: " + ex.Message); }
+            catch (Exception ex) { Log.Write(L.T("アカウントの通信量が読めませんでした（サーバーの分で代わりに計算）: ") + ex.Message); }
 
             var ri = Send(HttpMethod.Get, "/instances/" + instanceId + "/bandwidth");
             long sum = 0;
@@ -111,7 +111,7 @@ namespace Riftgate
             var list = ((ArrayList)r["os"]).Cast<Dictionary<string, object>>();
             var u = list.Where(o => (o["name"] as string ?? "").StartsWith("Ubuntu 24.04") && (o["arch"] as string) == "x64").FirstOrDefault()
                  ?? list.Where(o => (o["name"] as string ?? "").StartsWith("Ubuntu 22.04") && (o["arch"] as string) == "x64").FirstOrDefault();
-            if (u == null) throw new Exception("Ubuntu のイメージが見つかりません");
+            if (u == null) throw new Exception(L.T("Ubuntu のイメージが見つかりません"));
             return Convert.ToInt32(u["id"]);
         }
 
@@ -120,7 +120,7 @@ namespace Riftgate
             public string Id, City, Country, Continent;
             public double MonthlyCost;
             public string Name => City + " (" + Country + ")";
-            public override string ToString() => Name + "　月 " + MonthlyCost.ToString("0.##") + " ドル";
+            public override string ToString() => L.F("{0}　月 {1} ドル", Name, MonthlyCost.ToString("0.##"));
         }
 
         List<Dictionary<string, object>> SmallPlans()
@@ -154,7 +154,7 @@ namespace Riftgate
         Dictionary<string, object> FindPlan(string region)
         {
             var plan = SmallPlans().FirstOrDefault(p => ((ArrayList)p["locations"]).Contains(region));
-            if (plan == null) throw new Exception("この場所（" + region + "）で使えるプランが見つかりません。別の場所を選んでください。");
+            if (plan == null) throw new Exception(L.F("この場所（{0}）で使えるプランが見つかりません。別の場所を選んでください。", region));
             return plan;
         }
 
@@ -184,7 +184,7 @@ namespace Riftgate
         public string EnsureFirewall(string groupId, string homeIp)
         {
             if (!System.Net.IPAddress.TryParse(homeIp, out var hip) || hip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
-                throw new Exception("家の IP が分かりません");
+                throw new Exception(L.T("家の IP が分かりません"));
             if (string.IsNullOrEmpty(groupId) || !Exists("/firewalls/" + groupId))
             {
                 var g = Send(HttpMethod.Post, "/firewalls", new Dictionary<string, object> { { "description", "riftgate" } });
@@ -238,12 +238,12 @@ namespace Riftgate
                 var ip = inst["main_ip"] as string;
                 var status = inst["status"] as string;
                 var power = inst["power_status"] as string;
-                progress?.Invoke("サーバーを起動中…（" + status + "）");
+                progress?.Invoke(L.F("サーバーを起動中…（{0}）", status));
                 if (status == "active" && power == "running" && Ssh.ValidIp(ip) && ip != "0.0.0.0")
                     return ip;
                 Thread.Sleep(5000);
             }
-            throw new Exception("サーバーの起動が 10 分たっても終わりません");
+            throw new Exception(L.T("サーバーの起動が 10 分たっても終わりません"));
         }
 
         public void DeleteInstance(string id)
@@ -268,7 +268,7 @@ namespace Riftgate
                                 return ip.ToString();
                     }
                 }
-                catch (Exception ex) { Log.Write("IP の確認に失敗: " + ex.Message); }
+                catch (Exception ex) { Log.Write(L.T("IP の確認に失敗: ") + ex.Message); }
             }
             return null;
         }
@@ -288,7 +288,7 @@ namespace Riftgate
         // 「お知らせ係」：友達のアプリに、その人の今月の使用量と、新しい友達用アプリを渡す。
         // サーバーの中（127.0.0.1）でだけ待ち受け、外からは直接つながらない。友達は中継を通して、
         // info.riftgate という名前で届く（Xray がここへ回す）。使用量は自分の ID（UUID）を知っている人にしか見えない
-        public const int InfoVersion = 8;   // 3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数
+        public const int InfoVersion = 11;   // 11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
         public const string InfoDir = "/var/lib/riftgate-info";
         public const int InfoPort = 10086;
         public const string InfoUser = "riftgate-info";   // お知らせ係だけのユーザー（Xray の設定や鍵は読めない）
@@ -327,6 +327,16 @@ def known(u):
     except Exception:
         e = None
     return e if isinstance(e, dict) else None
+# IP を変えたとき、PC が古いサーバーに置いていく新しいリンク（PC の鍵で署名済み。友達のアプリが確かめる）
+def move(u):
+    try:
+        with open(D + '/move.json', encoding='utf-8-sig') as f:
+            m = json.load(f).get(u)
+    except Exception:
+        return None
+    if isinstance(m, dict) and isinstance(m.get('link'), str) and isinstance(m.get('sig'), str) and len(m['link']) <= 2000 and len(m['sig']) <= 200:
+        return {'link': m['link'], 'sig': m['sig']}
+    return None
 FILES = {'/client/version.json': ('client/version.json', 'application/json'),
          '/client/RiftgateClient.exe': ('client/RiftgateClient.exe', 'application/octet-stream')}
 class H(BaseHTTPRequestHandler):
@@ -352,6 +362,9 @@ class H(BaseHTTPRequestHandler):
             if e is None:
                 return self.small(404, b'{}')
             e['now'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+            mv = move(m.group(1))
+            if mv:
+                e['move'] = mv
             return self.small(200, json.dumps(e).encode())
         if p in FILES:
             name, ctype = FILES[p]
@@ -438,9 +451,33 @@ def read_stats():
 def owner(email):  # ゲームの動画用の ID（'v:' + 友達の ID）は、その友達の分として数える
     return email[2:] if email.startswith('v:') else email
 
+def take_requests():  # 友達が自分で出した「出口を変えて」のお願い（お知らせ係が置いたもの）を読んで消す
+    reqs = {}
+    R = I + '/req'
+    for n in (os.listdir(R) if os.path.isdir(R) else []):
+        if not UUID.match(n):
+            continue
+        try:
+            fd = os.open(R + '/' + n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd) as f:
+                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    o = json.loads(f.read(256))
+                    if int(o['m']) in (0, 30, 60, 180, 1440):
+                        reqs[n] = {'m': int(o['m']), 't': int(o['t'])}
+        except Exception:
+            pass
+        try:
+            os.unlink(R + '/' + n)
+        except Exception:
+            pass
+    return reqs
+
 mode = sys.argv[1] if len(sys.argv) > 1 else 'tick'
 lock = open('/run/riftgate.lock', 'a')
 fcntl.flock(lock, fcntl.LOCK_EX)  # PC からの書き換え・期限切れ処理と重ならないように
+if mode == 'requests':  # PC が 20 秒ごとに呼ぶ軽い確認：お願いだけを渡す（通信量には触らない）
+    print(json.dumps({'req': take_requests()}))
+    sys.exit(0)
 now = datetime.datetime.now(datetime.timezone.utc)
 month = now.strftime('%Y-%m')
 st = load(ST, {})
@@ -500,10 +537,13 @@ if isinstance(lim, dict):
         queue = {c['id']: num(c.get('queue', 0)) for c in friends}         # 「家から出す」の順番待ちの何番目か（0 = 待っていない）
         left = {c['id']: num(c['changes_left']) if 'changes_left' in c else -1 for c in friends}   # 出口の切り替えの残り回数（-1 = わからない）
         reset = {c['id']: str(c.get('changes_reset') or '')[:32] for c in friends}                # 使い切ったとき、また使える時刻
+        # 家から出すサイトとアプリ（PC が決めたもの。形と数を確かめてから渡す）
+        hsites = [x for x in (lim.get('home_sites') or []) if isinstance(x, str) and re.match(r'^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$', x) and len(x) <= 253][:50]
+        happs = [x for x in (lim.get('home_apps') or []) if isinstance(x, str) and re.match(r'^[A-Za-z0-9][A-Za-z0-9 _.()+-]{0,59}\.exe$', x, re.I)][:30]
         table = {u: {'used': est[u], 'cap': capu[u] or 0, 'month': month, 'updated': stamp,
                      'video': video[u] if UUID.match(video[u]) else '', 'home': home[u], 'host': seen,
                      'queue': queue[u], 'waiting': num(lim.get('waiting', 0)),
-                     'left': left[u], 'reset': reset[u]} for u in fids}
+                     'left': left[u], 'reset': reset[u], 'sites': hsites, 'apps': happs} for u in fids}
         try:
             save(I + '/usage.json', table, 0o640, 'riftgate-info')
         except Exception as e:
@@ -515,25 +555,7 @@ if isinstance(lim, dict):
     save(L, lim)
 
 if mode == 'collect':
-    # 友達が自分で出した「出口を変えて」のお願い（お知らせ係が置いたもの）を PC に渡して消す
-    reqs = {}
-    R = I + '/req'
-    for n in (os.listdir(R) if os.path.isdir(R) else []):
-        if not UUID.match(n):
-            continue
-        try:
-            fd = os.open(R + '/' + n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd) as f:
-                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                    o = json.loads(f.read(256))
-                    if int(o['m']) in (0, 30, 60, 180, 1440):
-                        reqs[n] = {'m': int(o['m']), 't': int(o['t'])}
-        except Exception:
-            pass
-        try:
-            os.unlink(R + '/' + n)
-        except Exception:
-            pass
+    reqs = take_requests()   # 友達のお願いも一緒に PC に渡す
     print(json.dumps({'stat': [{'name': 'user>>>%s>>>traffic>>>downlink' % u, 'value': b} for u, b in pending.items()], 'req': reqs}))
     pending = {}
 st['pending'] = pending
@@ -777,7 +799,7 @@ WantedBy=multi-user.target
             if (!File.Exists(KeyFile))
             {
                 var o = Run(KeygenExe, "-q -t ed25519 -N \"\" -C riftgate -f \"" + KeyFile + "\"", null, 30);
-                if (!File.Exists(KeyFile)) throw new Exception("SSH 鍵の作成に失敗しました: " + o.Item2);
+                if (!File.Exists(KeyFile)) throw new Exception(L.T("SSH 鍵の作成に失敗しました: ") + o.Item2);
             }
             return File.ReadAllText(KeyFile + ".pub").Trim();
         }
@@ -789,7 +811,7 @@ WantedBy=multi-user.target
             try
             {
                 var o = Run(KeygenExe, "-q -t ed25519 -N \"\" -C riftgate-host -f \"" + f + "\"", null, 30);
-                if (!File.Exists(f)) throw new Exception("ホスト鍵の作成に失敗しました: " + o.Item2);
+                if (!File.Exists(f)) throw new Exception(L.T("ホスト鍵の作成に失敗しました: ") + o.Item2);
                 var pub = File.ReadAllText(f + ".pub").Trim().Split(' ');
                 return Tuple.Create(File.ReadAllText(f), pub[0] + " " + pub[1]);
             }
@@ -831,11 +853,11 @@ WantedBy=multi-user.target
         // firstContact：自分で用意したサーバーに初めてつなぐときだけ、相手の鍵をその場で覚える（一時的なファイルに）
         static string Common(string ip, string user, bool firstContact)
         {
-            if (!ValidIp(ip)) throw new Exception("サーバーの IP が正しくありません");
-            if (!ValidUser(user)) throw new Exception("ユーザー名が正しくありません");
+            if (!ValidIp(ip)) throw new Exception(L.T("サーバーの IP が正しくありません"));
+            if (!ValidUser(user)) throw new Exception(L.T("ユーザー名が正しくありません"));
             // ssh は UserKnownHostsFile の値をスペースで区切るので、パスを ' で囲む（' や % を含むパスは使えない）
             if (KnownHosts.IndexOfAny(new[] { '\'', '%', '"' }) >= 0 || KeyFile.IndexOf('"') >= 0)
-                throw new Exception("保存場所のパスに使えない文字（' % \"）が入っています: " + Paths.Data);
+                throw new Exception(L.T("保存場所のパスに使えない文字（' % \"）が入っています: ") + Paths.Data);
             return "-F none -i " + Quote(KeyFile) + " -o IdentitiesOnly=yes -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes " +
                    "-o BatchMode=yes -o ConnectTimeout=15 " +
                    (firstContact ? "-o StrictHostKeyChecking=accept-new " : "-o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 ") +
@@ -883,7 +905,7 @@ WantedBy=multi-user.target
             while (DateTime.Now < until)
             {
                 ct.ThrowIfCancellationRequested();
-                progress?.Invoke("サーバーの初期設定を待っています…");
+                progress?.Invoke(L.T("サーバーの初期設定を待っています…"));
                 var r = Exec(ip, "test -f /var/lib/riftgate-ready && echo ready", null, 30);
                 if (r.Item1 == 0 && r.Item2.Contains("ready")) return;
                 last = r.Item2;
@@ -891,11 +913,11 @@ WantedBy=multi-user.target
                 {
                     var log = Exec(ip, "tail -n 3 /var/log/riftgate-setup.log 2>/dev/null; systemctl is-failed cloud-final 2>/dev/null", null, 30);
                     if (log.Item2.Contains("FAILED") || log.Item2.Contains("sha256sum: WARNING"))
-                        throw new Exception("サーバーの初期設定に失敗しました:\n" + log.Item2);
+                        throw new Exception(L.T("サーバーの初期設定に失敗しました:\n") + log.Item2);
                 }
                 Thread.Sleep(8000);
             }
-            throw new Exception("サーバーの初期設定が 10 分たっても終わりません: " + last);
+            throw new Exception(L.T("サーバーの初期設定が 10 分たっても終わりません: ") + last);
         }
 
         // 偽装先が VPS から TLS 1.3 で見えるか（VPS の場所から確かめる）
@@ -921,7 +943,7 @@ WantedBy=multi-user.target
         // 3 行目は今月の上限の表（limits.json）。Xray の設定と同じロックの中で書き換え、サーバーの通信量係が古い上限で止めないようにする
         public static void PushConfig(string ip, string json, string homeUntilJson, string limitsJson)
         {
-            if (json.Contains("\n") || homeUntilJson.Contains("\n") || limitsJson.Contains("\n")) throw new Exception("設定の形が正しくありません");
+            if (json.Contains("\n") || homeUntilJson.Contains("\n") || limitsJson.Contains("\n")) throw new Exception(L.T("設定の形が正しくありません"));
             string D = CloudInit.Dir;
             string cmd =
                 "umask 077; exec 9>" + CloudInit.Lock + "; flock 9; " +
@@ -933,9 +955,10 @@ WantedBy=multi-user.target
                 "out=$(/opt/riftgate/xray run -test -c " + D + "/new.json 2>&1) || { echo \"$out\" | tail -n 3; rm -f " + D + "/new.json " + D + "/home-until.new; exit 1; }; " +
                 "install -m 640 -o root -g nogroup " + D + "/new.json " + D + "/config.json && rm -f " + D + "/new.json && " +
                 "mv " + D + "/home-until.new " + D + "/home-until.json && " +
-                "systemctl restart riftgate && systemctl is-active riftgate";
+                "systemctl restart riftgate && systemctl is-active riftgate && " +
+                "{ exec 9>&-; if [ -f /opt/riftgate/usage.py ]; then /usr/bin/python3 /opt/riftgate/usage.py tick >/dev/null 2>&1; fi; true; }";
             var r = Exec(ip, cmd, json + "\n" + homeUntilJson + "\n" + limitsJson + "\n", 90);
-            if (r.Item1 != 0) throw new Exception("サーバーの設定の書き換えに失敗しました: " + r.Item2);
+            if (r.Item1 != 0) throw new Exception(L.T("サーバーの設定の書き換えに失敗しました: ") + r.Item2);
         }
 
         public const string BackupPath = CloudInit.Dir + "/backup.json";
@@ -947,7 +970,7 @@ WantedBy=multi-user.target
         public static Dictionary<string, long> QueryUsage(string ip, string backupJson, string limitsJson, out Dictionary<string, Tuple<int, long>> requests)
         {
             requests = new Dictionary<string, Tuple<int, long>>();
-            if (backupJson.Contains("\n") || limitsJson.Contains("\n")) throw new Exception("控えの形が正しくありません");
+            if (backupJson.Contains("\n") || limitsJson.Contains("\n")) throw new Exception(L.T("控えの形が正しくありません"));
             string D = CloudInit.Dir;
             var cmd = "umask 077 && IFS= read -r b && IFS= read -r l && " +
                       @"printf '%s\n' ""$b"" > " + BackupPath + ".new && mv " + BackupPath + ".new " + BackupPath + " && " +
@@ -956,7 +979,7 @@ WantedBy=multi-user.target
                       "/usr/bin/python3 /opt/riftgate/usage.py collect; " +
                       "else /opt/riftgate/xray api statsquery --server=127.0.0.1:" + XrayConfig.ApiPort + " -pattern user -reset; fi";
             var r = Exec(ip, cmd, backupJson + "\n" + limitsJson + "\n", 60);
-            if (r.Item1 != 0) throw new Exception("通信量の読み取りに失敗しました: " + r.Item2);
+            if (r.Item1 != 0) throw new Exception(L.T("通信量の読み取りに失敗しました: ") + r.Item2);
             requests = ParseRequests(r.Item2);
             return ParseUsage(r.Item2);
         }
@@ -965,7 +988,7 @@ WantedBy=multi-user.target
         // 送るのは WireGuard の公開鍵だけ。返ってきた値は形を厳しく確かめてから使う
         public static Dictionary<string, object> RegisterWarp(string ip, string publicKey)
         {
-            if (!XrayBin.IsWgKey(publicKey)) throw new Exception("WARP の鍵の形が正しくありません");
+            if (!XrayBin.IsWgKey(publicKey)) throw new Exception(L.T("WARP の鍵の形が正しくありません"));
             var py =
 "import datetime, json, urllib.request\n" +
 "body = json.dumps({'key': '" + publicKey + "', 'install_id': '', 'fcm_token': '', 'tos': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z'), 'model': 'PC', 'serial_number': '', 'locale': 'en_US'}).encode()\n" +
@@ -985,7 +1008,7 @@ WantedBy=multi-user.target
 "    print('WARP-ERROR', last)\n";
             var r = Exec(ip, "python3 -", py, 90, asRoot: false);
             var line = r.Item2.Replace("\r", "").Split('\n').FirstOrDefault(l => l.StartsWith("WARP {"));
-            if (line == null) throw new Exception("WARP の登録に失敗しました: " + r.Item2);
+            if (line == null) throw new Exception(L.T("WARP の登録に失敗しました: ") + r.Item2);
             return Json.Obj(line.Substring(5));
         }
 
@@ -996,7 +1019,7 @@ WantedBy=multi-user.target
             var r = Exec(ip, "bash -s", "\n" + CloudInit.InfoInstallScript(), 120);
             // 最後の「systemctl is-active」が active を返したか（ほかの行は、標準出力とエラー出力の順番が入れ替わることがある）
             bool active = r.Item2.Replace("\r", "").Split('\n').Any(l => l.Trim() == "active");
-            if (r.Item1 != 0 || !active) throw new Exception("お知らせ係の設定に失敗しました: " + r.Item2);
+            if (r.Item1 != 0 || !active) throw new Exception(L.T("お知らせ係の設定に失敗しました: ") + r.Item2);
         }
 
         // 友達用アプリをサーバーに置く。友達のアプリは中継を通して取りに来て、署名（この PC の鍵）と SHA-256 を確かめてから入れ替える
@@ -1005,7 +1028,7 @@ WantedBy=multi-user.target
             if (!System.Text.RegularExpressions.Regex.IsMatch(sha, "^[0-9a-f]{64}$") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(version, @"^\d{1,5}(\.\d{1,5}){1,3}$") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$"))
-                throw new Exception("友達用アプリの情報の形が正しくありません");
+                throw new Exception(L.T("友達用アプリの情報の形が正しくありません"));
             string C = CloudInit.InfoDir + "/client";
             string G = CloudInit.InfoUser;
             var vjson = "{\"version\":\"" + version + "\",\"sha256\":\"" + sha + "\",\"size\":" + exe.Length + ",\"sig\":\"" + sig + "\"}";
@@ -1020,10 +1043,30 @@ WantedBy=multi-user.target
                       "chown root:" + G + " " + C + "/version.new; chmod 640 " + C + "/version.new; " +
                       "mv " + C + "/version.new " + C + "/version.json; echo uploaded";
             var r = RunBytes(SshExe, Common(ip) + Quote((UserOf(ip) ?? "root") != "root" ? SudoWrap(cmd) : cmd), exe, 900);
-            if (r.Item1 != 0 || !r.Item2.Contains("uploaded")) throw new Exception("友達用アプリを置けませんでした: " + r.Item2);
+            if (r.Item1 != 0 || !r.Item2.Contains("uploaded")) throw new Exception(L.T("友達用アプリを置けませんでした: ") + r.Item2);
+        }
+
+        // IP を変えたとき：友達ごとの新しいリンクと署名を、古いサーバーのお知らせ係に置く（お知らせ係は読むだけ）
+        public static void PlaceMove(string ip, string json)
+        {
+            string D = CloudInit.InfoDir, G = CloudInit.InfoUser;
+            var cmd = "set -e; umask 027; test -d " + D + "; trap 'rm -f " + D + "/move.new' EXIT; " +
+                      "head -c 200000 > " + D + "/move.new; " +
+                      "chown root:" + G + " " + D + "/move.new; chmod 640 " + D + "/move.new; " +
+                      "mv " + D + "/move.new " + D + "/move.json; echo placed";
+            var r = Exec(ip, cmd, json + "\n", 60);
+            if (r.Item1 != 0 || !r.Item2.Contains("placed")) throw new Exception(r.Item2);
         }
 
         // 友達の「出口を変えて」のお願いを読む。分は決まった値だけ受け取る
+        // 友達のお願いだけを読む（20 秒ごと）。通信量係が古い（お願いを読めない）ときは空
+        public static Dictionary<string, Tuple<int, long>> QueryRequests(string ip)
+        {
+            var r = Exec(ip, "if grep -q \"mode == 'requests'\" /opt/riftgate/usage.py 2>/dev/null; then /usr/bin/python3 /opt/riftgate/usage.py requests; fi", null, 30);
+            if (r.Item1 != 0) throw new Exception(L.T("お願いの確認に失敗しました: ") + r.Item2);
+            return ParseRequests(r.Item2);
+        }
+
         public static Dictionary<string, Tuple<int, long>> ParseRequests(string text)
         {
             var result = new Dictionary<string, Tuple<int, long>>();

@@ -106,10 +106,26 @@ namespace Riftgate
         public Server Current { get; set; }
         public List<Server> Retiring { get; set; } = new List<Server>(); // 削除待ちの古いサーバー
         public List<Friend> Friends { get; set; } = new List<Friend>();
+        // 「家から出す」のときに家から出すサイトとアプリ（null なら最初の決まり：YouTube と VRChat・yt-dlp）
+        public List<string> HomeSites { get; set; }
+        public List<string> HomeApps { get; set; }
+        public static readonly string[] DefaultHomeSites = { "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com", "ggpht.com", "youtubei.googleapis.com", "youtube.googleapis.com" };
+        public static readonly string[] DefaultHomeApps = { "VRChat.exe", "yt-dlp.exe" };
+        public const int MaxHomeSites = 50, MaxHomeApps = 30;
+        public IReadOnlyList<string> HomeSiteList => HomeSites != null && HomeSites.Count > 0 && HomeSites.All(ValidSite) ? (IReadOnlyList<string>)HomeSites : DefaultHomeSites;
+        public IReadOnlyList<string> HomeAppList => HomeApps != null && HomeApps.Count > 0 && HomeApps.All(ValidApp) ? (IReadOnlyList<string>)HomeApps : DefaultHomeApps;
+        // サイトは名前だけ（例：abema.tv）。アプリは exe の名前だけ（例：VRChat.exe）。形を厳しく決める（Xray の設定にそのまま入るため）
+        public static bool ValidSite(string s) => s != null && s.Length <= 253 &&
+            System.Text.RegularExpressions.Regex.IsMatch(s, @"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$");
+        public static bool ValidApp(string s) => s != null && s.Length <= 64 &&
+            System.Text.RegularExpressions.Regex.IsMatch(s, @"^[A-Za-z0-9][A-Za-z0-9 _.()+-]{0,59}\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         public int PlanBandwidthGb { get; set; } = 1024;                      // VPS のプランの月の通信量
         public string UsageMonth { get; set; }                                // 通信量を数えている月（UTC, yyyy-MM）
         public string UsageDay { get; set; }                                  // 「今日」の日付（PC の時刻, yyyy-MM-dd）
         public bool UsageEstimated { get; set; }   // 今月の数字に、復元時の推定（Vultr の合計 ÷ 人数）が入っている
+        public string Lang { get; set; }           // 画面の言語（ja / zh / en / ko）。null なら Windows の言語に合わせる
+        public string ThemeMode { get; set; }      // 画面の明るさ（light / dark）。null なら Windows の設定に合わせる
+        public int? DefaultCapGb { get; set; }     // 手で上限を決めていない友達の、1 人あたりの容量（GB）。null なら枠を人数で割る
         public bool RecoveryPending { get; set; }  // 設定が壊れたので、API キーを入れたら VPS から復元する
         public string FirewallGroupId { get; set; } // Vultr のファイアウォール（22 番は家の IP からだけ）
         public bool PushPending { get; set; }       // VPS への設定の反映に失敗したので、あとでやり直す
@@ -131,21 +147,26 @@ namespace Riftgate
         public bool HasWarp => !string.IsNullOrEmpty(WarpPrivateKey) && !string.IsNullOrEmpty(WarpPeerPublicKey) &&
                                !string.IsNullOrEmpty(WarpEndpoint) && !string.IsNullOrEmpty(WarpAddress) && WarpReserved?.Count == 3;
 
-        public const double SafetyRatio = 0.9;
+        public const double SafetyRatio = 0.95;   // 残りの 5% は、数えていない分（通信の包み・サーバー自身の通信）のため
         public static string ThisMonth => DateTime.UtcNow.ToString("yyyy-MM");
 
         public const int MaxCapGb = 100_000;
 
-        // 全員で使える今月の枠 = プランの枠 × 0.9
+        // 全員で使える今月の枠 = プランの枠 × 0.95
         public long PoolBytes() => (long)(PlanBandwidthGb * 1e9 * SafetyRatio);
         // 手で上限を決めた友達の合計
         public long FixedBytes() => Friends.Where(f => f.CapGb.HasValue).Sum(f => (long)f.CapGb.Value * 1_000_000_000L);
-        // 自動の友達 1 人あたりの上限 = （全体の枠 − 手で決めた分）÷ 自動の人数
+        // 自動の友達 1 人あたりの上限：1 人あたりの容量を決めていればそれ。決めていなければ（全体の枠 − 手で決めた分）÷ 自動の人数
         public long AutoCapBytes()
         {
+            if (DefaultCapGb is int d) return d * 1_000_000_000L;
             int auto = Friends.Count(f => !f.CapGb.HasValue);
             return Math.Max(0, PoolBytes() - FixedBytes()) / Math.Max(1, auto);
         }
+        // 全員の上限の合計（人数で割るときは、手で決めた分だけ。割った分は枠に必ず収まるため）
+        public long PlannedBytes() => FixedBytes() + (DefaultCapGb is int d ? Friends.Count(f => !f.CapGb.HasValue) * (long)d * 1_000_000_000L : 0);
+        // 上限の合計が、全体の枠（プランの枠 × 0.95）を超えている
+        public bool OverPool => PlannedBytes() > PoolBytes();
         public long CapBytes(Friend f) => f.CapGb.HasValue ? (long)f.CapGb.Value * 1_000_000_000L : AutoCapBytes();
         public bool IsOver(Friend f) => f.UsedBytes >= CapBytes(f);
 
@@ -186,7 +207,7 @@ namespace Riftgate
                 try
                 {
                     var s = Json.Read<Settings>(File.ReadAllText(path, Encoding.UTF8));
-                    if (s == null) throw new Exception("中身が空です");
+                    if (s == null) throw new Exception(L.T("中身が空です"));
                     if (s.Retiring == null) s.Retiring = new List<Server>();
                     if (s.Friends == null) s.Friends = new List<Friend>();
                     if (s.ExcludedOnServer == null) s.ExcludedOnServer = new List<string>();
@@ -195,13 +216,13 @@ namespace Riftgate
                     bool added = false;
                     foreach (var f in s.Friends)
                         if (!Guid.TryParse(f.VideoUuid, out _) || f.VideoUuid == f.Uuid) { f.VideoUuid = Guid.NewGuid().ToString(); added = true; }
-                    if (added && path != BackupFile) try { s.Save(); } catch (Exception ex) { Log.Write("動画用の ID の保存に失敗: " + ex.Message); }
-                    if (path == BackupFile) Log.Write("設定ファイルが読めなかったので、予備（settings.json.bak）から読みました");
+                    if (added && path != BackupFile) try { s.Save(); } catch (Exception ex) { Log.Write(L.T("動画用の ID の保存に失敗: ") + ex.Message); }
+                    if (path == BackupFile) Log.Write(L.T("設定ファイルが読めなかったので、予備（settings.json.bak）から読みました"));
                     return s;
                 }
                 catch (Exception ex)
                 {
-                    Log.Write("設定の読み込みに失敗（" + Path.GetFileName(path) + "）: " + ex.Message);
+                    Log.Write(L.F("設定の読み込みに失敗（{0}）: {1}", Path.GetFileName(path), ex.Message));
                     if (first == null) first = ex;
                 }
             }
@@ -209,6 +230,17 @@ namespace Riftgate
         }
 
         static string BackupFile => Paths.SettingsFile + ".bak";
+
+        // 起動の最初（設定を読む前）に、選んである言語だけを読む（読めなければ null）
+        public static string PeekLang()
+        {
+            try
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Paths.SettingsFile), "\"Lang\"\\s*:\\s*\"(ja|zh|en|ko)\"");
+                return m.Success ? m.Groups[1].Value : null;
+            }
+            catch { return null; }
+        }
 
         // 壊れた設定ファイルを別名にして残す（消さない）
         public static void QuarantineBroken()
@@ -345,12 +377,18 @@ namespace Riftgate
         public static byte[] Message(string version, string sha, long size) =>
             Encoding.UTF8.GetBytes("riftgate-client-update\n" + version + "\n" + sha + "\n" + size);
 
-        public static string Sign(Settings s, string version, string sha, long size)
+        public static string Sign(Settings s, string version, string sha, long size) => SignBytes(s, Message(version, sha, size));
+
+        // IP を変えたときに古いサーバーに置く「新しいリンク」の署名（友達のアプリは、同じ鍵 rk で確かめてから切り替える）
+        public static string SignMove(Settings s, string uuid, string link) =>
+            SignBytes(s, Encoding.UTF8.GetBytes("riftgate-move\n" + uuid + "\n" + link));
+
+        static string SignBytes(Settings s, byte[] msg)
         {
-            var priv = Secret.Unprotect(s.UpdateKeyProtected) ?? throw new Exception("署名の鍵がありません");
+            var priv = Secret.Unprotect(s.UpdateKeyProtected) ?? throw new Exception(L.T("署名の鍵がありません"));
             using (var key = CngKey.Import(Convert.FromBase64String(priv), CngKeyBlobFormat.EccPrivateBlob))
             using (var ec = new ECDsaCng(key) { HashAlgorithm = CngAlgorithm.Sha256 })
-                return B64Url(ec.SignData(Message(version, sha, size)));
+                return B64Url(ec.SignData(msg));
         }
     }
 
@@ -387,7 +425,7 @@ namespace Riftgate
                 try { File.WriteAllBytes(tmp, b); version = System.Reflection.AssemblyName.GetAssemblyName(tmp).Version.ToString(); }
                 finally { try { File.Delete(tmp); } catch { } }
             }
-            catch (Exception ex) { Log.Write("友達用アプリの読み込みに失敗: " + ex.Message); sha = null; }
+            catch (Exception ex) { Log.Write(L.T("友達用アプリの読み込みに失敗: ") + ex.Message); sha = null; }
         }
 
         public static string Sha { get { Load(); return sha; } }
@@ -396,7 +434,7 @@ namespace Riftgate
 
     class SettingsBrokenException : Exception
     {
-        public SettingsBrokenException(Exception inner) : base("設定ファイルが読めません", inner) { }
+        public SettingsBrokenException(Exception inner) : base(L.T("設定ファイルが読めません"), inner) { }
     }
 
     static class Secret

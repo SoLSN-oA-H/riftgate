@@ -59,12 +59,18 @@ namespace RiftgateClient
     {
         public string LinkProtected { get; set; }  // 友達からもらったリンク（DPAPI で暗号化。中に鍵が入っているため）
         public string Lang { get; set; }           // "zh" / "ja"
+        public string ThemeMode { get; set; }      // 画面の明るさ（light / dark）。null なら Windows の設定に合わせる
         public bool AutoConnect { get; set; }
         public bool Tun { get; set; }              // 全局モード：PC の全部のアプリの通信を中継に通す（管理者権限が必要）
         public string SkipSha { get; set; }        // 「前の版に戻す」で戻した版（自動ではもう入れない）
         public bool GameDirect { get; set; } = true; // ゲーム（VRChat）は中継を通さず直接つなぐ（加速器を使うとき）
         public int TunLeakLevel { get; set; } = 1;   // 全局モードで、前にうまくいった漏れ止めの段階（1 = DNS のポートを止める）
+        public List<string> HomeSites { get; set; }   // 家から出すサイト（ホストが決めたもの。サーバーから受け取る。null なら最初の決まり）
+        public List<string> HomeApps { get; set; }    // 家から出すアプリ（同上）
         public string VideoProtected { get; set; }   // ゲーム（VRChat）の動画用の ID（DPAPI で暗号化）。サーバーのお知らせ係から受け取る
+        public long LastUsed { get; set; }            // 最後に見た今月の使用量と上限（つながらなかったときに「上限かも」と出すため）
+        public long LastCap { get; set; }
+        public string LastMonth { get; set; }         // それを見た月（UTC、yyyy-MM）
 
         [ScriptIgnore]
         public string VideoUuid
@@ -182,7 +188,7 @@ namespace RiftgateClient
             ["ゲーム動画（yt-dlp）：送っています…"] = "游戏视频（yt-dlp）：正在发送…",
             ["ゲーム動画（yt-dlp）：順番待ち {0} 番、10 分以内"] = "游戏视频（yt-dlp）：排队第 {0} 位，10 分钟内",
             ["ゲーム動画（yt-dlp）：友達の家、あと {0}・待ちあり"] = "游戏视频（yt-dlp）：朋友家，剩 {0}·有人排队",
-            ["ゲーム動画（yt-dlp）：切替中 {0}（最大 3 分）"] = "游戏视频（yt-dlp）：切换中 {0}（最多 3 分钟）",
+            ["ゲーム動画（yt-dlp）：切替中 {0}（1 分ほど）"] = "游戏视频（yt-dlp）：切换中 {0}（约 1 分钟）",
             ["ゲーム動画（yt-dlp）：友達の PC が切れています"] = "游戏视频（yt-dlp）：朋友电脑没开，不能切换",
             ["{0} 時間"] = "{0} 小时",
             ["{0} 分"] = "{0} 分钟",
@@ -199,6 +205,16 @@ namespace RiftgateClient
             ["中国のサイトは中継を通さず、そのままつながります。"] = "关闭窗口后也会在右下角继续运行。",
             ["ボタンを押すとつながります。"] = "点击按钮即可连接。",
             ["サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。"] = "连接失败。请联系朋友确认一下。",
+            ["サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。"] = "连不上服务器。服务器可能已停止，或者地址变了。请问一下朋友。",
+            ["サーバーには届きましたが、断られました。リンクが古いのかもしれません。新しいリンクを友達にもらってください。"] = "能连到服务器，但被拒绝了。链接可能已过期。请向朋友要新的链接。",
+            ["サーバーには届きましたが、断られました。今月の上限に達したのかもしれません（来月に戻ります）。"] = "能连到服务器，但被拒绝了。可能已达到本月上限（下个月会恢复）。",
+            ["サーバーが新しくなったので、自動で切り替えました。"] = "服务器已更换，已自动切换。",
+            ["明るい画面にする"] = "切换为浅色",
+            ["暗い画面にする"] = "切换为深色",
+            ["右クリック：Windows の設定に合わせる"] = "右键：跟随 Windows 设置",
+            ["Windows の設定に合わせる"] = "跟随 Windows 设置",
+            ["明るい画面"] = "浅色",
+            ["暗い画面"] = "深色",
             ["リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"] = "链接不正确（请粘贴以 riftgate:// 或 vless:// 开头的链接）。",
             ["中継先："] = "连接：",
             ["速さ："] = "延迟：",
@@ -230,7 +246,7 @@ namespace RiftgateClient
             ["ゲームは直接つなぐ（加速器を使うとき）"] = "游戏直连（用加速器时勾选）",
             ["ゲームは直接つなぐ（全局モードの間は効きません）"] = "游戏直连（全局模式时无效）",
             ["今月の使用量："] = "本月已用：",
-            ["時点"] = "更新",
+            ["（{0} 時点）"] = "（{0} 更新）",
             ["アップデート"] = "检查更新",
             ["アップデート（新しい版あり）"] = "更新（有新版本）",
             ["確認しています…"] = "正在检查…",
@@ -246,12 +262,213 @@ namespace RiftgateClient
             ["新しい版："] = "新版本：",
         };
 
-        public static string T(string ja) => Lang == "zh" && Zh.TryGetValue(ja, out var s) ? s : ja;
+        static readonly Dictionary<string, string> En = new Dictionary<string, string>
+        {
+            ["Riftgate"] = "Riftgate",
+            ["● 未接続"] = "● Not connected",
+            ["● 接続中…"] = "● Connecting…",
+            ["● 接続しています"] = "● Connected",
+            ["● つながりません"] = "● Connection failed",
+            ["友達からもらったリンクを貼り付けてください："] = "Paste the link your friend sent you:",
+            ["保存"] = "Save",
+            ["リンクを変える"] = "Change link",
+            ["接続"] = "Connect",
+            ["切断"] = "Disconnect",
+            ["Windows の起動時に自動で接続"] = "Connect automatically at startup",
+            ["ログ"] = "Log",
+            ["ゲーム動画（yt-dlp）：ふつう"] = "Game video (yt-dlp): normal",
+            ["ゲーム動画（yt-dlp）：友達の家、あと {0}"] = "Game video (yt-dlp): friend's home, {0} left",
+            ["ゲーム動画（yt-dlp）：送っています…"] = "Game video (yt-dlp): sending…",
+            ["ゲーム動画（yt-dlp）：順番待ち {0} 番、10 分以内"] = "Game video (yt-dlp): #{0} in line, within 10 min",
+            ["ゲーム動画（yt-dlp）：友達の家、あと {0}・待ちあり"] = "Game video (yt-dlp): friend's home, {0} left (queue)",
+            ["ゲーム動画（yt-dlp）：切替中 {0}（1 分ほど）"] = "Game video (yt-dlp): switching {0} (about 1 min)",
+            ["ゲーム動画（yt-dlp）：友達の PC が切れています"] = "Game video (yt-dlp): friend's PC is off",
+            ["{0} 時間"] = "{0} h",
+            ["{0} 分"] = "{0} min",
+            ["友達の家の回線を使う：{0}"] = "Use friend's home connection: {0}",
+            ["ふつうに戻す"] = "Back to normal",
+            ["この 1 時間に、あと {0} 回切り替えられます"] = "{0} switches left this hour",
+            ["切り替えの回数を使い切りました（{0}後にまた使えます）"] = "No switches left (available again in {0})",
+            ["切り替え中です。終わるまでお待ちください"] = "Switching. Please wait until it finishes",
+            ["全局モードのときだけ効きます（VRChat の中の動画・yt-dlp）"] = "Only works in global mode (videos in VRChat, yt-dlp)",
+            ["切り替えられませんでした。少したってから、もう一度試してください。"] = "Couldn't switch. Please try again in a moment.",
+            ["開く"] = "Open",
+            ["終了"] = "Exit",
+            ["ブラウザで YouTube などが見られます。"] = "You're connected and ready to use.",
+            ["中国のサイトは中継を通さず、そのままつながります。"] = "Closing the window keeps it running in the tray.",
+            ["ボタンを押すとつながります。"] = "Press the button to connect.",
+            ["サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。"] = "Couldn't connect. Please ask your friend to check.",
+            ["サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。"] = "Can't reach the server. It may be stopped or its IP changed. Please ask your friend.",
+            ["サーバーには届きましたが、断られました。リンクが古いのかもしれません。新しいリンクを友達にもらってください。"] = "Reached the server, but it refused. Your link may be old. Ask your friend for a new one.",
+            ["サーバーには届きましたが、断られました。今月の上限に達したのかもしれません（来月に戻ります）。"] = "Reached the server, but it refused. You may have hit this month's limit (resets next month).",
+            ["サーバーが新しくなったので、自動で切り替えました。"] = "The server was replaced, so the app switched to it automatically.",
+            ["明るい画面にする"] = "Switch to light",
+            ["暗い画面にする"] = "Switch to dark",
+            ["右クリック：Windows の設定に合わせる"] = "Right-click: follow Windows",
+            ["Windows の設定に合わせる"] = "Follow Windows",
+            ["明るい画面"] = "Light",
+            ["暗い画面"] = "Dark",
+            ["リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"] = "The link is not valid (paste a link starting with riftgate:// or vless://).",
+            ["中継先："] = "Server: ",
+            ["速さ："] = "Latency: ",
+            ["右下のアイコンで動き続けています。終了するときはアイコンを右クリック →「終了」。"] = "Still running in the tray. To quit, right-click the icon → \"Exit\".",
+            ["切断して終了しますか？"] = "Disconnect and exit?",
+            ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "The app didn't close properly last time, so the network settings were restored.",
+            ["Riftgate はもう起動しています。"] = "Riftgate is already running.",
+            ["自動起動の設定に失敗しました。"] = "Couldn't set up automatic startup.",
+            ["速度テスト"] = "Speed test",
+            ["測っています…（20 秒ほど）"] = "Measuring… (about 20 s)",
+            ["VPS まで"] = "To server",
+            ["YouTube まで"] = "To website",
+            ["下り"] = "Download",
+            ["測れませんでした"] = "Couldn't measure",
+            ["結果をコピー"] = "Copy result",
+            ["コピーしました"] = "Copied",
+            ["全部のアプリを通す（Discord・ゲーム。要管理者）"] = "Global mode (all apps, needs admin)",
+            ["PC の全部のアプリ（Discord など）が中継を通ります。"] = "All apps on this PC are connected.",
+            ["管理者の許可がなかったので、全部のアプリを通すモードでは接続できませんでした。"] = "Administrator permission was not given, so global mode couldn't connect.",
+            ["全部のアプリを通すモードを始められませんでした。ログを見てください。"] = "Couldn't start global mode. Please check the log.",
+            ["このリンクはアップデートに対応していません。友達に新しいリンクをもらってください。"] = "This link doesn't support updates. Please ask your friend for a new link.",
+            ["管理者として起動したアカウントが違うので、全部のアプリを通すモードは使えません。自分のアカウントが管理者のときだけ使えます。"] = "Global mode can't be used because it was started as a different administrator account. It only works when your own account is an administrator.",
+            ["● 更新を確認しています…"] = "● Checking for updates…",
+            ["● 新しい版に更新しています…"] = "● Updating…",
+            ["少し時間がかかります。"] = "This takes a moment.",
+            ["● 更新が必要です"] = "● Update required",
+            ["新しい版があります。更新しないと使えません。"] = "A new version is available. Update to continue.",
+            ["更新"] = "Update",
+            ["ゲームは直接つなぐ（加速器を使うとき）"] = "Connect games directly (with an accelerator)",
+            ["ゲームは直接つなぐ（全局モードの間は効きません）"] = "Connect games directly (no effect in global mode)",
+            ["今月の使用量："] = "This month: ",
+            ["（{0} 時点）"] = " (updated {0})",
+            ["アップデート"] = "Check for updates",
+            ["アップデート（新しい版あり）"] = "Update (new version)",
+            ["確認しています…"] = "Checking…",
+            ["最新版です"] = "You have the latest version",
+            ["新しい版を確認できませんでした。サーバーにつながるか確かめてください。"] = "Couldn't check for a new version. Please make sure you can connect.",
+            ["新しい版をダウンロードできませんでした。"] = "Couldn't download the new version.",
+            ["新しい版に更新します。いったん切断して、自動でつなぎ直します。"] = "Updating to the new version. It will disconnect and reconnect automatically.",
+            ["新しい版に更新します。"] = "Updating to the new version.",
+            ["更新に失敗しました。"] = "The update failed.",
+            ["前の版に戻す"] = "Restore previous version",
+            ["前の版に戻します。"] = "Restoring the previous version.",
+            ["今の版："] = "Current version: ",
+            ["新しい版："] = "New version: ",
+        };
 
-        public static string DefaultLang() =>
-            CultureInfo.CurrentUICulture.Name.StartsWith("ja", StringComparison.OrdinalIgnoreCase) ? "ja" : "zh";
+        static readonly Dictionary<string, string> Ko = new Dictionary<string, string>
+        {
+            ["Riftgate"] = "Riftgate",
+            ["● 未接続"] = "● 연결 안 됨",
+            ["● 接続中…"] = "● 연결 중…",
+            ["● 接続しています"] = "● 연결됨",
+            ["● つながりません"] = "● 연결 실패",
+            ["友達からもらったリンクを貼り付けてください："] = "친구에게 받은 링크를 붙여 넣으세요:",
+            ["保存"] = "저장",
+            ["リンクを変える"] = "링크 바꾸기",
+            ["接続"] = "연결",
+            ["切断"] = "연결 끊기",
+            ["Windows の起動時に自動で接続"] = "Windows 시작 시 자동 연결",
+            ["ログ"] = "로그",
+            ["ゲーム動画（yt-dlp）：ふつう"] = "게임 동영상(yt-dlp): 보통",
+            ["ゲーム動画（yt-dlp）：友達の家、あと {0}"] = "게임 동영상(yt-dlp): 친구 집, {0} 남음",
+            ["ゲーム動画（yt-dlp）：送っています…"] = "게임 동영상(yt-dlp): 보내는 중…",
+            ["ゲーム動画（yt-dlp）：順番待ち {0} 番、10 分以内"] = "게임 동영상(yt-dlp): 대기 {0}번, 10분 이내",
+            ["ゲーム動画（yt-dlp）：友達の家、あと {0}・待ちあり"] = "게임 동영상(yt-dlp): 친구 집, {0} 남음・대기 있음",
+            ["ゲーム動画（yt-dlp）：切替中 {0}（1 分ほど）"] = "게임 동영상(yt-dlp): 전환 중 {0}(약 1분)",
+            ["ゲーム動画（yt-dlp）：友達の PC が切れています"] = "게임 동영상(yt-dlp): 친구 PC가 꺼져 있음",
+            ["{0} 時間"] = "{0}시간",
+            ["{0} 分"] = "{0}분",
+            ["友達の家の回線を使う：{0}"] = "친구 집 회선 사용: {0}",
+            ["ふつうに戻す"] = "보통으로 되돌리기",
+            ["この 1 時間に、あと {0} 回切り替えられます"] = "이번 1시간 동안 {0}번 더 바꿀 수 있습니다",
+            ["切り替えの回数を使い切りました（{0}後にまた使えます）"] = "바꿀 수 있는 횟수를 다 썼습니다({0} 후에 다시 사용 가능)",
+            ["切り替え中です。終わるまでお待ちください"] = "전환 중입니다. 끝날 때까지 기다려 주세요",
+            ["全局モードのときだけ効きます（VRChat の中の動画・yt-dlp）"] = "전역 모드에서만 적용됩니다(VRChat 안 동영상・yt-dlp)",
+            ["切り替えられませんでした。少したってから、もう一度試してください。"] = "바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.",
+            ["開く"] = "열기",
+            ["終了"] = "종료",
+            ["ブラウザで YouTube などが見られます。"] = "연결되어 바로 사용할 수 있습니다.",
+            ["中国のサイトは中継を通さず、そのままつながります。"] = "창을 닫아도 오른쪽 아래에서 계속 동작합니다.",
+            ["ボタンを押すとつながります。"] = "버튼을 누르면 연결됩니다.",
+            ["サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。"] = "연결하지 못했습니다. 친구에게 확인해 달라고 하세요.",
+            ["サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。"] = "서버에 닿지 않습니다. 서버가 멈췄거나 주소가 바뀌었을 수 있습니다. 친구에게 물어보세요.",
+            ["サーバーには届きましたが、断られました。リンクが古いのかもしれません。新しいリンクを友達にもらってください。"] = "서버에는 닿았지만 거절되었습니다. 링크가 오래되었을 수 있습니다. 친구에게 새 링크를 받으세요.",
+            ["サーバーには届きましたが、断られました。今月の上限に達したのかもしれません（来月に戻ります）。"] = "서버에는 닿았지만 거절되었습니다. 이번 달 한도에 도달했을 수 있습니다(다음 달에 돌아옵니다).",
+            ["サーバーが新しくなったので、自動で切り替えました。"] = "서버가 새로 바뀌어서 자동으로 전환했습니다.",
+            ["明るい画面にする"] = "밝은 화면으로",
+            ["暗い画面にする"] = "어두운 화면으로",
+            ["右クリック：Windows の設定に合わせる"] = "오른쪽 클릭: Windows 설정 따르기",
+            ["Windows の設定に合わせる"] = "Windows 설정 따르기",
+            ["明るい画面"] = "밝은 화면",
+            ["暗い画面"] = "어두운 화면",
+            ["リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"] = "링크가 올바르지 않습니다(riftgate:// 또는 vless://로 시작하는 링크를 붙여 넣으세요).",
+            ["中継先："] = "연결: ",
+            ["速さ："] = "지연: ",
+            ["右下のアイコンで動き続けています。終了するときはアイコンを右クリック →「終了」。"] = "오른쪽 아래 아이콘으로 계속 동작합니다. 끝내려면 아이콘을 오른쪽 클릭 → \"종료\".",
+            ["切断して終了しますか？"] = "연결을 끊고 종료할까요?",
+            ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "지난번에 정상적으로 종료되지 않아 네트워크 설정을 원래대로 되돌렸습니다.",
+            ["Riftgate はもう起動しています。"] = "Riftgate가 이미 실행 중입니다.",
+            ["自動起動の設定に失敗しました。"] = "자동 시작 설정에 실패했습니다.",
+            ["速度テスト"] = "속도 테스트",
+            ["測っています…（20 秒ほど）"] = "측정 중…(약 20초)",
+            ["VPS まで"] = "서버까지",
+            ["YouTube まで"] = "사이트까지",
+            ["下り"] = "다운로드",
+            ["測れませんでした"] = "측정 실패",
+            ["結果をコピー"] = "결과 복사",
+            ["コピーしました"] = "복사했습니다",
+            ["全部のアプリを通す（Discord・ゲーム。要管理者）"] = "전역 모드(모든 프로그램, 관리자 권한 필요)",
+            ["PC の全部のアプリ（Discord など）が中継を通ります。"] = "PC의 모든 프로그램이 연결되었습니다.",
+            ["管理者の許可がなかったので、全部のアプリを通すモードでは接続できませんでした。"] = "관리자 권한을 받지 못해 전역 모드로 연결할 수 없었습니다.",
+            ["全部のアプリを通すモードを始められませんでした。ログを見てください。"] = "전역 모드를 시작하지 못했습니다. 로그를 확인해 주세요.",
+            ["このリンクはアップデートに対応していません。友達に新しいリンクをもらってください。"] = "이 링크는 업데이트를 지원하지 않습니다. 친구에게 새 링크를 받아 주세요.",
+            ["管理者として起動したアカウントが違うので、全部のアプリを通すモードは使えません。自分のアカウントが管理者のときだけ使えます。"] = "다른 관리자 계정으로 실행되어 전역 모드를 쓸 수 없습니다. 내 계정이 관리자일 때만 쓸 수 있습니다.",
+            ["● 更新を確認しています…"] = "● 업데이트 확인 중…",
+            ["● 新しい版に更新しています…"] = "● 업데이트 중…",
+            ["少し時間がかかります。"] = "잠시 시간이 걸립니다.",
+            ["● 更新が必要です"] = "● 업데이트 필요",
+            ["新しい版があります。更新しないと使えません。"] = "새 버전이 있습니다. 업데이트해야 사용할 수 있습니다.",
+            ["更新"] = "업데이트",
+            ["ゲームは直接つなぐ（加速器を使うとき）"] = "게임 직접 연결(가속기를 쓸 때)",
+            ["ゲームは直接つなぐ（全局モードの間は効きません）"] = "게임 직접 연결(전역 모드에서는 효과 없음)",
+            ["今月の使用量："] = "이번 달 사용량: ",
+            ["（{0} 時点）"] = " ({0} 기준)",
+            ["アップデート"] = "업데이트 확인",
+            ["アップデート（新しい版あり）"] = "업데이트(새 버전 있음)",
+            ["確認しています…"] = "확인 중…",
+            ["最新版です"] = "최신 버전입니다",
+            ["新しい版を確認できませんでした。サーバーにつながるか確かめてください。"] = "새 버전을 확인하지 못했습니다. 연결되는지 확인해 주세요.",
+            ["新しい版をダウンロードできませんでした。"] = "새 버전을 내려받지 못했습니다.",
+            ["新しい版に更新します。いったん切断して、自動でつなぎ直します。"] = "새 버전으로 업데이트합니다. 잠시 연결을 끊고 자동으로 다시 연결합니다.",
+            ["新しい版に更新します。"] = "새 버전으로 업데이트합니다.",
+            ["更新に失敗しました。"] = "업데이트에 실패했습니다.",
+            ["前の版に戻す"] = "이전 버전으로 되돌리기",
+            ["前の版に戻します。"] = "이전 버전으로 되돌립니다.",
+            ["今の版："] = "현재 버전: ",
+            ["新しい版："] = "새 버전: ",
+        };
 
-        public static string FontName => Lang == "zh" ? "Microsoft YaHei UI" : "Yu Gothic UI";
+        // 表示する言語："ja"（日本語。キーそのもの）・"zh"・"en"・"ko"
+        public static readonly string[] Langs = { "ja", "zh", "en", "ko" };
+        public static readonly string[] LangNames = { "日本語", "中文", "English", "한국어" };
+
+        public static string T(string ja)
+        {
+            var d = Lang == "zh" ? Zh : Lang == "en" ? En : Lang == "ko" ? Ko : null;
+            return d != null && d.TryGetValue(ja, out var s) ? s : ja;
+        }
+
+        // Windows の表示言語に合わせる（日本語・韓国語・英語以外は中文）
+        public static string DefaultLang()
+        {
+            var n = CultureInfo.CurrentUICulture.Name;
+            if (n.StartsWith("ja", StringComparison.OrdinalIgnoreCase)) return "ja";
+            if (n.StartsWith("ko", StringComparison.OrdinalIgnoreCase)) return "ko";
+            if (n.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return "en";
+            return "zh";
+        }
+
+        public static string FontName => Lang == "zh" ? "Microsoft YaHei UI" : Lang == "ko" ? "Malgun Gothic" : Lang == "en" ? "Segoe UI" : "Yu Gothic UI";
     }
 
     // ---------- 暗号化リンク（riftgate://…）を元の vless:// に戻す ----------
@@ -430,14 +647,23 @@ namespace RiftgateClient
         // ゲーム（VRChat）の中の動画：VRChat 本体と yt-dlp からの YouTube の通信だけを「動画用の ID」で送る。
         // サーバーは、この ID の YouTube だけを（「ゲームの動画を家から出す」のとき）ホストの家から出す。
         // 本人のブラウザの YouTube（Google にログインしていることがある）は、これまでどおり普通の ID で送る
-        static readonly string[] VideoApps = { "VRChat.exe", "yt-dlp.exe" };
-        static readonly string[] YouTubeDomains = { "domain:youtube.com", "domain:youtu.be", "domain:youtube-nocookie.com", "domain:googlevideo.com", "domain:ytimg.com", "domain:ggpht.com", "domain:youtubei.googleapis.com", "domain:youtube.googleapis.com" };
+        // 動画用の ID で送るアプリとサイト（ホストが決める。最初は VRChat・yt-dlp と YouTube）
+        public static readonly string[] DefaultApps = { "VRChat.exe", "yt-dlp.exe" };
+        public static readonly string[] DefaultSites = { "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com", "ggpht.com", "youtubei.googleapis.com", "youtube.googleapis.com" };
+        public static bool ValidSite(string s) => s != null && s.Length <= 253 &&
+            System.Text.RegularExpressions.Regex.IsMatch(s, @"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$");
+        public static bool ValidApp(string s) => s != null && s.Length <= 64 &&
+            System.Text.RegularExpressions.Regex.IsMatch(s, @"^[A-Za-z0-9][A-Za-z0-9 _.()+-]{0,59}\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        static string[] AppsOrDefault(IList<string> a) => a != null && a.Count > 0 && a.Count <= 30 && a.All(ValidApp) ? a.ToArray() : DefaultApps;
+        static string[] SitesOrDefault(IList<string> a) => a != null && a.Count > 0 && a.Count <= 50 && a.All(ValidSite) ? a.ToArray() : DefaultSites;
 
         static List<object> VideoOutbound(VlessLink l, string videoUuid) =>
             Guid.TryParse(videoUuid, out var g) && g.ToString() != l.Id ? new List<object> { Proxy(l, "proxy-video", g.ToString()) } : new List<object>();
 
-        static List<object> VideoRule(string videoUuid) =>
-            Guid.TryParse(videoUuid, out _) ? new List<object> { D("process", VideoApps, "domain", YouTubeDomains, "outboundTag", "proxy-video") } : new List<object>();
+        static List<object> VideoRule(string videoUuid, IList<string> apps, IList<string> sites) =>
+            Guid.TryParse(videoUuid, out _)
+                ? new List<object> { D("process", AppsOrDefault(apps), "domain", SitesOrDefault(sites).Select(d => "domain:" + d).ToArray(), "outboundTag", "proxy-video") }
+                : new List<object>();
 
         static object HttpIn(int httpPort) => D("tag", "http", "listen", "127.0.0.1", "port", httpPort, "protocol", "http",
             "sniffing", D("enabled", true, "destOverride", new[] { "http", "tls" }, "routeOnly", true));
@@ -467,11 +693,11 @@ namespace RiftgateClient
         };
 
         // ふつうのモード：Windows のプロキシ設定に従うアプリ（ブラウザなど）だけ
-        public static string Config(VlessLink l, int httpPort, int socksPort, string videoUuid = null)
+        public static string Config(VlessLink l, int httpPort, int socksPort, string videoUuid = null, IList<string> apps = null, IList<string> sites = null)
         {
             var outbounds = new List<object> { Proxy(l), D("tag", "direct", "protocol", "freedom"), D("tag", "block", "protocol", "blackhole") };
             outbounds.AddRange(VideoOutbound(l, videoUuid));
-            var rules = VideoRule(videoUuid);
+            var rules = VideoRule(videoUuid, apps, sites);
             rules.AddRange(CnDirect);
             return Json.Write(D(
                 "log", D("loglevel", "error", "access", "none"),
@@ -498,7 +724,7 @@ namespace RiftgateClient
         // 弱めても漏れにくいよう、サイト名は中継の先で引き直す（routeOnly にしない。地元の DNS の嘘の答えに引っぱられない）
         public static readonly string[][] LeakLevels = { new[] { "dns", "misconfigtun" }, new[] { "53", "853", "misconfigtun" }, null };
 
-        public static string TunConfig(VlessLink l, int httpPort, int leakLevel = 0, string videoUuid = null)
+        public static string TunConfig(VlessLink l, int httpPort, int leakLevel = 0, string videoUuid = null, IList<string> apps = null, IList<string> sites = null)
         {
             bool hostIsIp = IPAddress.TryParse(l.Host, out _);
             var rules = new List<object>
@@ -512,7 +738,7 @@ namespace RiftgateClient
                 // 中継サーバーそのものへの通信（速度テストの往復時間など）は直接
                 hostIsIp ? D("ip", new[] { l.Host }, "outboundTag", "direct") : D("domain", new[] { "full:" + l.Host }, "outboundTag", "direct"),
             };
-            rules.AddRange(VideoRule(videoUuid));
+            rules.AddRange(VideoRule(videoUuid, apps, sites));
             rules.AddRange(CnDirect);
             var outbounds = new List<object> { Proxy(l), D("tag", "direct", "protocol", "freedom", "settings", D("domainStrategy", "UseIPv4")),
                                                D("tag", "block", "protocol", "blackhole"), D("tag", "dns-out", "protocol", "dns") };
@@ -808,7 +1034,9 @@ namespace RiftgateClient
         public DateTime? Home, Host, Now;
         public long Queue, Waiting;   // Queue：自分が順番待ちの何番目か（0 = 待っていない）、Waiting：順番待ちの人数
         public long Left = -1;        // この 1 時間に、あと何回出口を切り替えられるか（-1 = わからない）
-        public DateTime? Reset;       // 使い切ったとき、また使える時刻（UTC）   // すべて UTC。Home：ゲームの動画を家から出す期限、Host：ホストの PC が最後に動いていた時刻、Now：サーバーの時刻
+        public DateTime? Reset;       // 使い切ったとき、また使える時刻（UTC）
+        public string MoveLink, MoveSig;   // IP が変わったときの新しいリンクと、ホストの PC の署名（確かめる前のもの）
+        public List<string> Sites, Apps;   // 家から出すサイトとアプリ（ホストが決めたもの。古いサーバーなら null）   // すべて UTC。Home：ゲームの動画を家から出す期限、Host：ホストの PC が最後に動いていた時刻、Now：サーバーの時刻
         public readonly DateTime Fetched = DateTime.UtcNow;
         // 今のサーバーの時刻（読んだときのサーバーの時刻 + それからたった時間。PC の時計がずれていても残り時間が合うように）
         public DateTime? ServerNow => Now is DateTime n ? n + (DateTime.UtcNow - Fetched) : (DateTime?)null;
@@ -866,8 +1094,25 @@ namespace RiftgateClient
             if (o.TryGetValue("updated", out var u) && DateTime.TryParse(u as string, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t))
                 upd = t.ToLocalTime();
             var video = o.TryGetValue("video", out var vv) && Guid.TryParse(vv as string, out var vg) && vg != g ? vg.ToString() : null;
+            string moveLink = null, moveSig = null;
+            if (o.TryGetValue("move", out var mv) && mv is Dictionary<string, object> md)
+            {
+                moveLink = md.TryGetValue("link", out var a) ? a as string : null;
+                moveSig = md.TryGetValue("sig", out var b) ? b as string : null;
+            }
             return new UsageInfo { Used = used, Cap = cap, Updated = upd, Video = video, Home = Utc(o, "home"), Host = Utc(o, "host"), Now = Utc(o, "now"), Queue = Math.Max(0, Num(o, "queue")), Waiting = Math.Max(0, Num(o, "waiting")),
-                                   Left = o.ContainsKey("left") ? Num(o, "left") : -1, Reset = Utc(o, "reset") };
+                                   Left = o.ContainsKey("left") ? Num(o, "left") : -1, Reset = Utc(o, "reset"),
+                                   Sites = Strings(o, "sites", Xray.ValidSite, 50), Apps = Strings(o, "apps", Xray.ValidApp, 30),
+                                   MoveLink = moveLink, MoveSig = moveSig };
+        }
+
+        // 文字列の一覧（形の正しいものだけ。1 つでもおかしければ使わない）
+        static List<string> Strings(Dictionary<string, object> o, string k, Func<string, bool> valid, int max)
+        {
+            if (!o.TryGetValue(k, out var v) || !(v is System.Collections.IEnumerable e) || v is string) return null;
+            var list = new List<string>();
+            foreach (var x in e) { if (!(x is string s) || !valid(s)) return null; list.Add(s); }
+            return list.Count > 0 && list.Count <= max ? list : null;
         }
 
         static DateTime? Utc(Dictionary<string, object> o, string k) =>
@@ -918,6 +1163,26 @@ namespace RiftgateClient
             }
             catch (Exception ex) { Log.Write("update: signature check failed: " + ex.Message); return null; }
             return new UpdateInfo { Version = Norm(ver), Sha = sha, Size = size };
+        }
+
+        // ホストが IP を変えたとき、古いサーバーに置いていく新しいリンク。ホストの PC の鍵（rk）で署名を確かめ、
+        // 自分の ID と rk が同じで、行き先だけが違うものだけを使う（サーバーが乗っ取られても、偽の行き先には変えられない）
+        public static VlessLink Move(VlessLink cur, string link, string sig)
+        {
+            if (cur?.Rk == null || link == null || sig == null || link.Length > 2000) return null;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$")) return null;
+            var next = VlessLink.Parse(link);
+            if (next == null || !string.Equals(next.Id, cur.Id, StringComparison.OrdinalIgnoreCase) || next.Rk != cur.Rk) return null;
+            if (next.Host == cur.Host && next.Port == cur.Port) return null;
+            try
+            {
+                var msg = Encoding.UTF8.GetBytes("riftgate-move\n" + next.Id + "\n" + link);
+                using (var key = CngKey.Import(FromB64Url(cur.Rk), CngKeyBlobFormat.EccPublicBlob))
+                using (var ec = new ECDsaCng(key) { HashAlgorithm = CngAlgorithm.Sha256 })
+                    if (!ec.VerifyData(msg, FromB64Url(sig))) { Log.Write("move: bad signature"); return null; }
+            }
+            catch (Exception ex) { Log.Write("move: signature check failed: " + ex.Message); return null; }
+            return next;
         }
 
         public static bool IsNewer(UpdateInfo u) => u != null && u.Version > Norm(Current);
@@ -1070,11 +1335,11 @@ namespace RiftgateClient
             return -1;
         }
 
-        public static int TcpRtt(string host, int port, bool bypassTun = false)
+        public static int TcpRtt(string host, int port, bool bypassTun = false, int tries = 3)
         {
             int best = -1;
             int ifIndex = bypassTun ? PhysicalIfIndex() : -1;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < tries; i++)
             {
                 try
                 {

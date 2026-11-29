@@ -89,7 +89,7 @@ namespace Riftgate
                             using (var res = (HttpWebResponse)req.GetResponse())
                                 if ((int)res.StatusCode == 204) return true;
                         }
-                        catch (Exception ex) { Log.Write("接続テスト失敗（" + (t + 1) + " 回目）: " + ex.Message); }
+                        catch (Exception ex) { Log.Write(L.F("接続テスト失敗（{0} 回目）: {1}", t + 1, ex.Message)); }
                     }
                 }
                 return false;
@@ -111,7 +111,7 @@ namespace Riftgate
         void EnsureFirewall(Vultr v)
         {
             var ip = Vultr.HomePublicIp();
-            if (ip == null) throw new Exception("この PC のインターネット上の IP が分かりませんでした（ネットにつながっているか確認してください）。");
+            if (ip == null) throw new Exception(L.T("この PC のインターネット上の IP が分かりませんでした（ネットにつながっているか確認してください）。"));
             // 今のサーバーに付いているファイアウォールがあれば、それを使う
             if (S.Current != null && string.IsNullOrEmpty(S.FirewallGroupId))
                 try { S.FirewallGroupId = v.InstanceFirewall(S.Current.InstanceId); } catch { }
@@ -119,7 +119,7 @@ namespace Riftgate
             if (S.Current != null)
             {
                 try { if (v.InstanceFirewall(S.Current.InstanceId) != S.FirewallGroupId) v.AttachFirewall(S.Current.InstanceId, S.FirewallGroupId); }
-                catch (Exception ex) { Log.Write("ファイアウォールをサーバーに付けられませんでした: " + ex.Message); }
+                catch (Exception ex) { Log.Write(L.T("ファイアウォールをサーバーに付けられませんでした: ") + ex.Message); }
             }
             AddHomeIp(ip);
             S.Save();
@@ -131,20 +131,20 @@ namespace Riftgate
         // 新しい VPS を作る。すでにあれば入れ替える（＝IP が変わる）
         public void CreateOrRotate(Action<string> progress, CancellationToken ct)
         {
-            if (!Ssh.Available) throw new Exception("Windows の OpenSSH クライアントが見つかりません（設定 → システム → オプション機能 で「OpenSSH クライアント」を追加してください）。");
+            if (!Ssh.Available) throw new Exception(L.T("Windows の OpenSSH クライアントが見つかりません（設定 → システム → オプション機能 で「OpenSSH クライアント」を追加してください）。"));
             var v = new Vultr(S.ApiKey);
-            progress("準備中…");
+            progress(L.T("準備中…"));
             v.CheckKey();
             S.EnsureIdentity();
             RollMonth();
-            if (string.IsNullOrEmpty(S.Region)) throw new Exception("サーバーを作る場所を選んでください。");
+            if (string.IsNullOrEmpty(S.Region)) throw new Exception(L.T("サーバーを作る場所を選んでください。"));
             S.Save();
             EnsureSshKey(v);
             EnsureFirewall(v);
 
             // サーバーごとに SSH のホスト鍵を作る。PC はこの鍵の相手だけを信用する（なりすましを防ぐ）
             var hostKey = Ssh.NewHostKey();
-            progress("サーバーを注文しています…");
+            progress(L.T("サーバーを注文しています…"));
             int bandwidthGb;
             var fresh = new Server
             {
@@ -158,12 +158,13 @@ namespace Riftgate
             // 途中で失敗・強制終了しても、次回起動時に消せるようにしておく
             S.Retiring.Add(fresh);
             S.Save();
-            Log.Write("サーバー作成: " + fresh.InstanceId);
+            Log.Write(L.T("サーバー作成: ") + fresh.InstanceId);
+            var old = S.Current;
             try
             {
                 fresh.Ip = v.WaitActive(fresh.InstanceId, progress, ct);
                 S.Save();
-                Log.Write("サーバーの IP: " + fresh.Ip);
+                Log.Write(L.T("サーバーの IP: ") + fresh.Ip);
                 Ssh.PinHosts(KnownServers());
                 Ssh.WaitReady(fresh.Ip, progress, ct);
 
@@ -171,26 +172,25 @@ namespace Riftgate
                 // IP を変えるときは同じものを使う（入れ替えの途中で古いサーバーにつながらなくなるのを防ぐ）
                 if (S.Current == null || string.IsNullOrEmpty(S.Sni))
                 {
-                    progress("偽装先を選んでいます…");
+                    progress(L.T("偽装先を選んでいます…"));
                     var place = v.Places(null).FirstOrDefault(p => p.Id == S.Region);
                     S.Sni = XrayBin.PickSni(place?.Country, place?.Continent, host => Ssh.TlsOk(fresh.Ip, host));
-                    Log.Write("偽装先: " + S.Sni);
+                    Log.Write(L.T("偽装先: ") + S.Sni);
                 }
 
                 // 秘密の入った設定は、ここで初めて SSH で送る
-                progress("サーバーに設定を送っています…");
-                var old = S.Current;
+                progress(L.T("サーバーに設定を送っています…"));
                 var json = XrayConfig.Server(S, fresh);
                 var err = XrayBin.TestConfig(json);
-                if (err != null) throw new Exception("設定の確認に失敗しました: " + err);
+                if (err != null) throw new Exception(L.T("設定の確認に失敗しました: ") + err);
                 Ssh.PushConfig(fresh.Ip, json, XrayConfig.HomeUntilJson(S), LimitsJson());
-                try { v.ClearUserData(fresh.InstanceId); } catch (Exception ex) { Log.Write("Vultr の初期設定を消せませんでした: " + ex.Message); }
+                try { v.ClearUserData(fresh.InstanceId); } catch (Exception ex) { Log.Write(L.T("Vultr の初期設定を消せませんでした: ") + ex.Message); }
                 Thread.Sleep(2000);
 
-                progress("つながるか確かめています…");
-                if (!SelfTest(fresh.Ip, 5)) throw new Exception("新しいサーバーを通してネットにつながりませんでした。");
+                progress(L.T("つながるか確かめています…"));
+                if (!SelfTest(fresh.Ip, 5)) throw new Exception(L.T("新しいサーバーを通してネットにつながりませんでした。"));
 
-                if (old != null) { progress("古いサーバーの通信量を読んでいます…"); TryPoll(old.Ip); }
+                if (old != null) { progress(L.T("古いサーバーの通信量を読んでいます…")); TryPoll(old.Ip); }
                 S.Retiring.Remove(fresh);
                 S.Current = fresh;
                 S.ExcludedOnServer = OverList();
@@ -204,19 +204,46 @@ namespace Riftgate
                 try { v.DeleteInstance(fresh.InstanceId); S.Retiring.Remove(fresh); S.Save(); } catch { }
                 throw;
             }
-            progress("古いサーバーを消しています…");
+            if (old != null && !old.Manual) HandOff(old, fresh, progress, ct);
+            progress(L.T("古いサーバーを消しています…"));
             DeleteRetiring(v);
             Ssh.PinHosts(KnownServers());
+        }
+
+        public const int HandOffSeconds = 90;   // 友達のアプリは 1 分ごとにお知らせ係に聞くので、それより少し長く待つ
+
+        // 今つないでいる友達のアプリを、新しいサーバーへ移す。古いサーバーに「新しいリンク + この PC の署名」を置いて、
+        // 少し待ってから消す（Vultr は 1 時間単位の料金なので、待っても料金は増えない）。つないでいない友達には、リンクを送り直す
+        void HandOff(Server old, Server fresh, Action<string> progress, CancellationToken ct)
+        {
+            if (string.IsNullOrEmpty(S.UpdatePublicKey) || S.Friends.Count == 0 || string.IsNullOrEmpty(old.Ip)) return;
+            try
+            {
+                progress(L.T("友達のアプリに、新しいサーバーを知らせています…"));
+                if (old.InfoVersion < CloudInit.InfoVersion) { Ssh.InstallInfo(old.Ip); old.InfoVersion = CloudInit.InfoVersion; S.Save(); }
+                var map = new Dictionary<string, object>();
+                foreach (var f in S.Friends)
+                {
+                    var link = XrayConfig.ShareLink(S, f, fresh.Ip);
+                    map[f.Uuid] = new Dictionary<string, object> { ["link"] = link, ["sig"] = UpdateSign.SignMove(S, f.Uuid, link) };
+                }
+                Ssh.PlaceMove(old.Ip, Json.Write(map));
+                Log.Write(L.T("古いサーバーに、友達のアプリ用の新しいリンクを置きました"));
+                progress(L.F("友達のアプリが新しいサーバーに移るのを待っています（{0} 秒）…", HandOffSeconds));
+                ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(HandOffSeconds));
+                TryPoll(old.Ip);   // 待っている間に古いサーバーで使った分も数える
+            }
+            catch (Exception ex) { Log.Write(L.T("友達のアプリに新しいサーバーを知らせられませんでした: ") + ex.Message); }
         }
 
         // 自分で用意したサーバー（Oracle の無料枠など）を、Vultr と同じ形に設定する。
         // 1) 初回だけ相手の鍵をその場で覚えてつなぐ → 2) 初期設定（こちらで作ったホスト鍵に入れ替え）→ 3) 以後はその鍵だけを信用
         public void SetupManual(string ip, string user, int bandwidthGb, Action<string> progress, CancellationToken ct)
         {
-            if (!Ssh.Available) throw new Exception("Windows の OpenSSH クライアントが見つかりません（設定 → システム → オプション機能 で「OpenSSH クライアント」を追加してください）。");
-            if (S.Current != null) throw new Exception("今使っているサーバーを先に消す（外す）必要があります。");
-            if (!Ssh.ValidIp(ip)) throw new Exception("IP の形が正しくありません（例：123.45.67.89）。");
-            if (!Ssh.ValidUser(user)) throw new Exception("ユーザー名の形が正しくありません（例：ubuntu）。");
+            if (!Ssh.Available) throw new Exception(L.T("Windows の OpenSSH クライアントが見つかりません（設定 → システム → オプション機能 で「OpenSSH クライアント」を追加してください）。"));
+            if (S.Current != null) throw new Exception(L.T("今使っているサーバーを先に消す（外す）必要があります。"));
+            if (!Ssh.ValidIp(ip)) throw new Exception(L.T("IP の形が正しくありません（例：123.45.67.89）。"));
+            if (!Ssh.ValidUser(user)) throw new Exception(L.T("ユーザー名の形が正しくありません（例：ubuntu）。"));
             Ssh.EnsureKey();
             S.EnsureIdentity();
             RollMonth();
@@ -226,15 +253,15 @@ namespace Riftgate
             pendingServer = fresh;
             try
             {
-                progress("サーバーにつないでいます…");
+                progress(L.T("サーバーにつないでいます…"));
                 Ssh.ForgetFirst();
                 var r = Ssh.ExecFirst(ip, user, "echo ok; uname -m; . /etc/os-release && echo $ID", null, 40);
                 if (r.Item1 != 0 || !r.Item2.Contains("ok"))
-                    throw new Exception("サーバーにつなげませんでした。IP・ユーザー名、サーバーに公開鍵を登録したか、22 番がこの家の IP から開いているかを確認してください。\n\n" + Tail(r.Item2));
+                    throw new Exception(L.T("サーバーにつなげませんでした。IP・ユーザー名、サーバーに公開鍵を登録したか、22 番がこの家の IP から開いているかを確認してください。\n\n") + Tail(r.Item2));
                 var os = r.Item2.ToLowerInvariant();
-                if (!os.Contains("ubuntu") && !os.Contains("debian")) throw new Exception("Ubuntu か Debian のサーバーだけに対応しています。\n\n" + Tail(r.Item2));
+                if (!os.Contains("ubuntu") && !os.Contains("debian")) throw new Exception(L.T("Ubuntu か Debian のサーバーだけに対応しています。\n\n") + Tail(r.Item2));
 
-                progress("サーバーを初期設定しています（数分かかります）…");
+                progress(L.T("サーバーを初期設定しています（数分かかります）…"));
                 var hostKey = Ssh.NewHostKey();
                 fresh.HostKey = hostKey.Item2;
                 var setup = Ssh.ExecFirst(ip, user, "bash -s", CloudInit.Script(hostKey.Item1, hostKey.Item2), 900);
@@ -243,30 +270,30 @@ namespace Riftgate
                 if (setup.Item1 != 0)
                 {
                     var log = Ssh.Exec(ip, "tail -n 5 /var/log/riftgate-setup.log", null, 30);
-                    throw new Exception("サーバーの初期設定に失敗しました:\n" + Tail(log.Item2 + "\n" + setup.Item2));
+                    throw new Exception(L.T("サーバーの初期設定に失敗しました:\n") + Tail(log.Item2 + "\n" + setup.Item2));
                 }
                 Ssh.WaitReady(ip, progress, ct);   // ここからは、こちらで作ったホスト鍵の相手だけを信用する
 
                 if (string.IsNullOrEmpty(S.Sni))
                 {
-                    progress("偽装先を選んでいます…");
+                    progress(L.T("偽装先を選んでいます…"));
                     S.Sni = XrayBin.PickSni(null, null, host => Ssh.TlsOk(ip, host));
-                    Log.Write("偽装先: " + S.Sni);
+                    Log.Write(L.T("偽装先: ") + S.Sni);
                 }
-                progress("サーバーに設定を送っています…");
+                progress(L.T("サーバーに設定を送っています…"));
                 var json = XrayConfig.Server(S, fresh);
                 var err = XrayBin.TestConfig(json);
-                if (err != null) throw new Exception("設定の確認に失敗しました: " + err);
+                if (err != null) throw new Exception(L.T("設定の確認に失敗しました: ") + err);
                 Ssh.PushConfig(ip, json, XrayConfig.HomeUntilJson(S), LimitsJson());
                 Thread.Sleep(2000);
 
-                progress("つながるか確かめています…");
+                progress(L.T("つながるか確かめています…"));
                 if (!SelfTest(ip, 5))
-                    throw new Exception("サーバーを通してネットにつながりませんでした。\nサーバーの会社の画面（Oracle なら Security List）で、TCP 443 番が外から入れるように開いているか確認してください。");
+                    throw new Exception(L.T("サーバーを通してネットにつながりませんでした。\nサーバーの会社の画面（Oracle なら Security List）で、TCP 443 番が外から入れるように開いているか確認してください。"));
                 S.Current = fresh;
                 S.ExcludedOnServer = OverList();
                 S.Save();
-                Log.Write("自分で用意したサーバーを設定しました: " + ip);
+                Log.Write(L.T("自分で用意したサーバーを設定しました: ") + ip);
             }
             finally
             {
@@ -289,9 +316,9 @@ namespace Riftgate
             TryPoll(S.Current.Ip);
             if (S.Current.Manual)
             {
-                progress("サーバーの中継を止めています…");
+                progress(L.T("サーバーの中継を止めています…"));
                 try { Ssh.Exec(S.Current.Ip, "systemctl disable --now riftgate riftgate-expire.timer; systemctl disable --now riftgate-info 2>/dev/null; true", null, 30); }
-                catch (Exception ex) { Log.Write("中継を止められませんでした: " + ex.Message); }
+                catch (Exception ex) { Log.Write(L.T("中継を止められませんでした: ") + ex.Message); }
                 S.Current = null;
                 S.Save();
                 UpdateHome();
@@ -302,7 +329,7 @@ namespace Riftgate
             S.Current = null;
             S.Save();
             UpdateHome();
-            progress("サーバーを消しています…");
+            progress(L.T("サーバーを消しています…"));
             DeleteRetiring(new Vultr(S.ApiKey));
         }
 
@@ -318,9 +345,9 @@ namespace Riftgate
                     v.DeleteInstance(old.InstanceId);
                     S.Retiring.Remove(old);
                     S.Save();
-                    Log.Write("サーバー削除: " + old.InstanceId);
+                    Log.Write(L.T("サーバー削除: ") + old.InstanceId);
                 }
-                catch (Exception ex) { Log.Write("サーバー削除に失敗（あとでもう一度やります）: " + ex.Message); }
+                catch (Exception ex) { Log.Write(L.T("サーバー削除に失敗（あとでもう一度やります）: ") + ex.Message); }
             }
             Ssh.PinHosts(KnownServers());
         }
@@ -333,7 +360,7 @@ namespace Riftgate
                 if (S.Current == null) return;
                 // 設定を書き換えると VPS の数字が 0 に戻るので、先に読んでおく
                 TryPollCore(S.Current.Ip);
-                progress("サーバーの設定を書き換えています…");
+                progress(L.T("サーバーの設定を書き換えています…"));
                 PushCore();
             }
         }
@@ -344,7 +371,7 @@ namespace Riftgate
             {
                 var json = XrayConfig.Server(S, S.Current);
                 var err = XrayBin.TestConfig(json);
-                if (err != null) throw new Exception("設定の確認に失敗しました: " + err);
+                if (err != null) throw new Exception(L.T("設定の確認に失敗しました: ") + err);
                 var excluded = OverList();
                 Ssh.PushConfig(S.Current.Ip, json, XrayConfig.HomeUntilJson(S), LimitsJson());
                 S.ExcludedOnServer = excluded;
@@ -373,7 +400,7 @@ namespace Riftgate
             S.UsageEstimated = false;
             foreach (var f in S.Friends) f.UsedBytes = 0;
             S.Save();
-            Log.Write("月が替わったので通信量を 0 に戻しました");
+            Log.Write(L.T("月が替わったので通信量を 0 に戻しました"));
             return true;
         }
 
@@ -394,12 +421,12 @@ namespace Riftgate
                 if (f == null) continue;
                 int minutes = kv.Value.Item1;
                 long age = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - kv.Value.Item2;
-                if (age > 15 * 60 || age < -15 * 60) { Log.Write("「" + f.Name + "」からの出口の変更は古いので使いませんでした"); continue; }
+                if (age > 15 * 60 || age < -15 * 60) { Log.Write(L.F("「{0}」からの出口の変更は古いので使いませんでした", f.Name)); continue; }
                 // 切り替えるたびにサーバーを入れ直す（ほかの友達も一瞬切れる）ので、1 人 1 時間に MaxFriendChangesPerHour 回まで
                 var times = RecentChanges(f);
-                if (times.Count >= MaxFriendChangesPerHour) { Log.Write("「" + f.Name + "」の出口の変更が 1 時間に " + MaxFriendChangesPerHour + " 回を超えたので、使いませんでした"); continue; }
+                if (times.Count >= MaxFriendChangesPerHour) { Log.Write(L.F("「{0}」の出口の変更が 1 時間に {1} 回を超えたので、使いませんでした", f.Name, MaxFriendChangesPerHour)); continue; }
                 times.Add(DateTime.UtcNow);
-                var len = minutes >= 60 ? minutes / 60 + " 時間" : minutes + " 分";
+                var len = minutes >= 60 ? L.F("{0} 時間", minutes / 60) : L.F("{0} 分", minutes);
                 if (minutes > 0)
                 {
                     // もう家から出している人は時間を変えるだけ。空きがあって、待っている人もいなければすぐ入れる。そうでなければ順番待ち
@@ -407,23 +434,23 @@ namespace Riftgate
                     if (S.IsHome(f) || (S.HomeCount() < Settings.MaxHome && !othersWaiting))
                     {
                         S.StartHome(f, minutes);
-                        Log.Write("「" + f.Name + "」が自分で「ゲームの動画を家から出す」にしました（" + len + "）");
+                        Log.Write(L.F("「{0}」が自分で「ゲームの動画を家から出す」にしました（{1}）", f.Name, len));
                         S.PushPending = true;   // 次の確認（PollUsage）でサーバーに送る
                     }
                     else
                     {
                         if (f.QueuedAt == null) f.QueuedAt = DateTime.UtcNow.ToString("o");
                         f.QueueMinutes = minutes;
-                        Log.Write("「" + f.Name + "」が「ゲームの動画を家から出す」の順番待ちに入りました（" + len + "、" + S.QueuePos(f) + " 番目。今 " + S.HomeCount() + " 人が使用中）");
+                        Log.Write(L.F("「{0}」が「ゲームの動画を家から出す」の順番待ちに入りました（{1}、{2} 番目。今 {3} 人が使用中）", f.Name, len, S.QueuePos(f), S.HomeCount()));
                         queueDirty = true;
                     }
                 }
                 else
                 {
-                    if (f.QueuedAt != null) { f.QueuedAt = null; f.QueueMinutes = 0; queueDirty = true; Log.Write("「" + f.Name + "」が順番待ちをやめました"); }
+                    if (f.QueuedAt != null) { f.QueuedAt = null; f.QueueMinutes = 0; queueDirty = true; Log.Write(L.F("「{0}」が順番待ちをやめました", f.Name)); }
                     if (f.HomeUntil == null) continue;
                     f.HomeUntil = null;
-                    Log.Write("「" + f.Name + "」が自分で出口を VPS に戻しました");
+                    Log.Write(L.F("「{0}」が自分で出口を VPS に戻しました", f.Name));
                     S.PushPending = true;
                 }
             }
@@ -452,7 +479,7 @@ namespace Riftgate
                 if (S.HomeCount() >= Settings.MaxHome) break;
                 int m = q.QueueMinutes > 0 ? q.QueueMinutes : 30;
                 S.StartHome(q, m);
-                Log.Write("順番が来たので「" + q.Name + "」の「ゲームの動画を家から出す」を始めました（" + (m >= 60 ? m / 60 + " 時間" : m + " 分") + "）");
+                Log.Write(L.F("順番が来たので「{0}」の「ゲームの動画を家から出す」を始めました（{1}）", q.Name, m >= 60 ? L.F("{0} 時間", m / 60) : L.F("{0} 分", m)));
                 changed = true;
             }
             // 待っている人ひとりにつき、使っている人をひとり割り当てる（できるだけ平等に）：
@@ -469,7 +496,7 @@ namespace Riftgate
                 var longest = free.OrderBy(f => Settings.HomeSinceUtc(f)).First();
                 free.Remove(longest);
                 longest.HomeUntil = deadline.ToString("o");
-                Log.Write("「" + q.Name + "」が待っているので、一番長く使っている「" + longest.Name + "」の「ゲームの動画を家から出す」を " + deadline.ToLocalTime().ToString("HH:mm") + " までにしました");
+                Log.Write(L.F("「{0}」が待っているので、一番長く使っている「{1}」の「ゲームの動画を家から出す」を {2} までにしました", q.Name, longest.Name, deadline.ToLocalTime().ToString("HH:mm")));
                 changed = true;
             }
             return changed;
@@ -478,7 +505,9 @@ namespace Riftgate
         public string LimitsJson() => Json.Write(new Dictionary<string, object>
         {
             ["seen"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),   // この PC が動いているか（友達のアプリに見せる）
-            ["waiting"] = S.HomeQueue().Count,   // 順番待ちの人数（家から出している友達のアプリに「待っている人がいる」と見せる）
+            ["waiting"] = S.HomeQueue().Count,
+            ["home_sites"] = S.HomeSiteList.ToList(),   // 友達のアプリが「どのアプリのどのサイトを動画用の ID で送るか」に使う
+            ["home_apps"] = S.HomeAppList.ToList(),   // 順番待ちの人数（家から出している友達のアプリに「待っている人がいる」と見せる）
             ["month"] = S.UsageMonth ?? Settings.ThisMonth,
             ["cap"] = S.AutoCapBytes(),
             ["caps"] = S.Friends.ToDictionary(f => f.Uuid, f => (object)S.CapBytes(f)),   // 友達ごとの上限（手で決めた人も、自動の人も）
@@ -514,11 +543,11 @@ namespace Riftgate
                 var cid = o.TryGetValue("client_id", out var c) ? c as string : null;
                 var v6 = o.TryGetValue("v6", out var a6) ? a6 as string : null;
                 if (v6 != null && !(System.Net.IPAddress.TryParse(v6, out var ip6) && ip6.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)) v6 = null;
-                if (!XrayBin.IsWgKey(peer)) throw new Exception("相手の鍵の形が正しくありません");
-                if (endpoint == null || !Regex.IsMatch(endpoint, @"^[A-Za-z0-9.-]{1,253}:\d{1,5}$")) throw new Exception("接続先の形が正しくありません");
-                if (!Ssh.ValidIp(v4)) throw new Exception("アドレスの形が正しくありません");
+                if (!XrayBin.IsWgKey(peer)) throw new Exception(L.T("相手の鍵の形が正しくありません"));
+                if (endpoint == null || !Regex.IsMatch(endpoint, @"^[A-Za-z0-9.-]{1,253}:\d{1,5}$")) throw new Exception(L.T("接続先の形が正しくありません"));
+                if (!Ssh.ValidIp(v4)) throw new Exception(L.T("アドレスの形が正しくありません"));
                 var reserved = Convert.FromBase64String(cid ?? "");
-                if (reserved.Length != 3) throw new Exception("利用者の番号の形が正しくありません");
+                if (reserved.Length != 3) throw new Exception(L.T("利用者の番号の形が正しくありません"));
                 S.WarpPrivateKey = kp.Item1;
                 S.WarpPeerPublicKey = peer;
                 S.WarpEndpoint = endpoint;
@@ -527,9 +556,9 @@ namespace Riftgate
                 S.WarpReserved = reserved.Select(b => (int)b).ToList();
                 S.PushPending = true;
                 S.Save();
-                Log.Write("Cloudflare WARP に登録しました（YouTube の通信をここから出します）");
+                Log.Write(L.T("Cloudflare WARP に登録しました（YouTube の通信をここから出します）"));
             }
-            catch (Exception ex) { Log.Write("WARP の登録に失敗: " + ex.Message); }
+            catch (Exception ex) { Log.Write(L.T("WARP の登録に失敗: ") + ex.Message); }
         }
 
         // サーバーにお知らせ係を入れ、友達用アプリの最新版を置く（どちらも、必要なときだけ。失敗したら次の読み取りでやり直す）
@@ -546,14 +575,14 @@ namespace Riftgate
                     srv.ClientSha = null;   // 入れ直したら、友達用アプリも置き直す
                     S.PushPending = true;   // Xray の設定（info.riftgate をお知らせ係へ回す決まり）も入れ直す
                     S.Save();
-                    Log.Write("サーバーにお知らせ係（使用量・アップデート配布）を入れました");
+                    Log.Write(L.T("サーバーにお知らせ係（使用量・アップデート配布）を入れました"));
                 }
                 EnsureWarp(ip);
                 if (S.EnsureUpdateKey())
                 {
                     srv.ClientSha = null;   // 新しい鍵で署名し直す
                     S.Save();
-                    Log.Write("友達用アプリの更新に使う署名の鍵を作りました（友達のリンクに入ります）");
+                    Log.Write(L.T("友達用アプリの更新に使う署名の鍵を作りました（友達のリンクに入ります）"));
                 }
                 var sha = ClientPackage.Sha;
                 // 署名した鍵が変わったら置き直す（記録は「SHA-256 + 公開鍵」で持つ）
@@ -562,14 +591,14 @@ namespace Riftgate
                 {
                     var bytes = ClientPackage.Bytes();
                     var sig = UpdateSign.Sign(S, ClientPackage.Version, sha, bytes.Length);
-                    Log.Write("友達用アプリ（" + ClientPackage.Version + "）をサーバーに置いています…");
+                    Log.Write(L.F("友達用アプリ（{0}）をサーバーに置いています…", ClientPackage.Version));
                     Ssh.UploadClient(ip, bytes, sha, ClientPackage.Version, sig);
                     srv.ClientSha = mark;
                     S.Save();
-                    Log.Write("友達用アプリ（" + ClientPackage.Version + "）をサーバーに置きました");
+                    Log.Write(L.F("友達用アプリ（{0}）をサーバーに置きました", ClientPackage.Version));
                 }
             }
-            catch (Exception ex) { Log.Write("お知らせ係の準備に失敗: " + ex.Message); }
+            catch (Exception ex) { Log.Write(L.T("お知らせ係の準備に失敗: ") + ex.Message); }
         }
 
         void TryPollCore(string ip)
@@ -597,10 +626,10 @@ namespace Riftgate
             }
             catch (Exception ex)
             {
-                Log.Write("通信量の読み取りに失敗: " + ex.Message);
+                Log.Write(L.T("通信量の読み取りに失敗: ") + ex.Message);
                 // 家の IP が変わって SSH が閉じられているかもしれないので、ファイアウォールを直す
                 if (S.HasApiKey && S.Current != null && !S.Current.Manual && (ex.Message.Contains("timed out") || ex.Message.Contains("タイムアウト")))
-                    try { EnsureFirewall(new Vultr(S.ApiKey)); } catch (Exception fe) { Log.Write("ファイアウォールの更新に失敗: " + fe.Message); }
+                    try { EnsureFirewall(new Vultr(S.ApiKey)); } catch (Exception fe) { Log.Write(L.T("ファイアウォールの更新に失敗: ") + fe.Message); }
             }
         }
 
@@ -614,13 +643,37 @@ namespace Riftgate
                 var seen = Ssh.ClientIp(S.Current.Ip);
                 AddHomeIp(seen);
                 TryPollCore(S.Current.Ip);
+                FinishPoll();
+            }
+        }
+
+        // 友達の「出口を変えて」のお願いだけを、20 秒ごとに見に行く（通信量の読み取りは 2 分ごとのまま）。
+        // お願いがあったときだけ、2 分ごとの確認と同じ後始末（順番待ち・サーバーへの送信）をする。変えたら true
+        public bool CheckRequests()
+        {
+            lock (sshGate)
+            {
+                if (S.Current == null) return false;
+                var reqs = Ssh.QueryRequests(S.Current.Ip);
+                if (reqs.Count == 0) return false;
+                ApplyFriendRequests(reqs);
+                S.Save();
+                FinishPoll();
+                return true;
+            }
+        }
+
+        // 2 分ごとの確認と、お願いを受け取ったあとの共通の後始末（sshGate の中で呼ぶ）
+        void FinishPoll()
+        {
+            {
                 // 期限が過ぎた「家から出す」を片付ける（VPS 側でも戻しているが、こちらの表示と表も合わせる）
                 // サーバー用の設定の作り方が変わったとき（アプリの更新）も入れ直す
                 bool changed = S.PushPending || S.ServerConfigVersion != XrayConfig.ServerConfigVersion;
                 foreach (var f in S.Friends.Where(f => f.HomeUntil != null && !S.IsHome(f)))
                 {
                     f.HomeUntil = null; changed = true;
-                    Log.Write("「" + f.Name + "」の出口を VPS に戻しました（時間切れ）");
+                    Log.Write(L.F("「{0}」の出口を VPS に戻しました（時間切れ）", f.Name));
                 }
                 if (BalanceHomeQueue()) changed = true;
                 // 順番待ちだけが変わったときは、サーバーの表（友達のアプリに見せる順番）だけを書き直す
@@ -629,7 +682,7 @@ namespace Riftgate
                 if (!OverList().SequenceEqual(S.ExcludedOnServer.OrderBy(u => u)))
                 {
                     foreach (var f in S.Friends.Where(f => S.IsOver(f) && !S.ExcludedOnServer.Contains(f.Uuid)))
-                        Log.Write("「" + f.Name + "」が今月の上限に達したので止めます");
+                        Log.Write(L.F("「{0}」が今月の上限に達したので止めます", f.Name));
                     changed = true;
                 }
                 if (changed) { S.Save(); PushCore(); }
@@ -644,17 +697,17 @@ namespace Riftgate
         // VPS から読んだ控えは、形を厳しく確かめてから使う（VPS が乗っ取られていても、おかしな値を持ち込まない）
         static Settings Validate(Settings b)
         {
-            if (b == null) throw new Exception("控えが空です");
-            if (!XrayBin.IsKey(b.RealityPrivateKey)) throw new Exception("鍵の形が正しくありません");
-            if (b.RealityPublicKey != null && !XrayBin.IsKey(b.RealityPublicKey)) throw new Exception("鍵の形が正しくありません");
-            if (b.ShortId == null || !Regex.IsMatch(b.ShortId, "^[0-9a-f]{2,16}$")) throw new Exception("ID の形が正しくありません");
-            if (b.Sni == null || !Regex.IsMatch(b.Sni, @"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")) throw new Exception("偽装先の形が正しくありません");
+            if (b == null) throw new Exception(L.T("控えが空です"));
+            if (!XrayBin.IsKey(b.RealityPrivateKey)) throw new Exception(L.T("鍵の形が正しくありません"));
+            if (b.RealityPublicKey != null && !XrayBin.IsKey(b.RealityPublicKey)) throw new Exception(L.T("鍵の形が正しくありません"));
+            if (b.ShortId == null || !Regex.IsMatch(b.ShortId, "^[0-9a-f]{2,16}$")) throw new Exception(L.T("ID の形が正しくありません"));
+            if (b.Sni == null || !Regex.IsMatch(b.Sni, @"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")) throw new Exception(L.T("偽装先の形が正しくありません"));
             var friends = new List<Friend>();
             foreach (var f in b.Friends ?? new List<Friend>())
             {
                 if (f == null || !IsGuid(f.Uuid) || friends.Any(x => x.Uuid == f.Uuid)) continue;
                 var name = (f.Name ?? "").Trim();
-                if (name.Length == 0) name = "友達" + (friends.Count + 1);
+                if (name.Length == 0) name = L.T("友達") + (friends.Count + 1);
                 if (name.Length > 30) name = name.Substring(0, 30);
                 friends.Add(new Friend
                 {
@@ -668,6 +721,7 @@ namespace Riftgate
             if (friends.Count > 200) friends = friends.Take(200).ToList();
             b.Friends = friends;
             if (b.PlanBandwidthGb < 100 || b.PlanBandwidthGb > 100_000) b.PlanBandwidthGb = 1024;
+            if (b.DefaultCapGb is int d && (d < 1 || d > Settings.MaxCapGb)) b.DefaultCapGb = null;
             return b;
         }
 
@@ -676,45 +730,45 @@ namespace Riftgate
         public string Recover(Action<string> progress)
         {
             var v = new Vultr(S.ApiKey);
-            progress("Vultr でサーバーを探しています…");
+            progress(L.T("Vultr でサーバーを探しています…"));
             v.CheckKey();
             var found = v.ListInstances().Where(i => i.Status == "active" && Ssh.ValidIp(i.Ip) && i.Ip != "0.0.0.0")
                          .OrderByDescending(i => i.Created).ToList();
             if (found.Count == 0)
             {
                 S.RecoveryPending = false; S.Save();
-                throw new Exception("Vultr に Riftgate のサーバーが見つかりませんでした。\n「サーバーを作る」で作り直してください（友達には新しい QR コードを送る必要があります）。");
+                throw new Exception(L.T("Vultr に Riftgate のサーバーが見つかりませんでした。\n「サーバーを作る」で作り直してください（友達には新しい QR コードを送る必要があります）。"));
             }
             if (!System.IO.File.Exists(Ssh.KeyFile))
             {
                 S.RecoveryPending = false; S.Save();
-                throw new Exception("サーバーに入るための鍵（ssh フォルダ）も消えているため、復元できません。\n" +
-                                    "Vultr の画面で古いサーバーを消してから、「サーバーを作る」で作り直してください（友達には新しい QR コードを送る必要があります）。");
+                throw new Exception(L.T("サーバーに入るための鍵（ssh フォルダ）も消えているため、復元できません。\n") +
+                                    L.T("Vultr の画面で古いサーバーを消してから、「サーバーを作る」で作り直してください（友達には新しい QR コードを送る必要があります）。"));
             }
             var inst = found[0];
             if (!string.IsNullOrEmpty(inst.FirewallGroupId)) S.FirewallGroupId = inst.FirewallGroupId;
-            if (found.Count > 1) Log.Write("Riftgate のサーバーが " + found.Count + " 台ありました。一番新しいもの（" + inst.Ip + "）から戻します");
+            if (found.Count > 1) Log.Write(L.F("Riftgate のサーバーが {0} 台ありました。一番新しいもの（{1}）から戻します", found.Count, inst.Ip));
 
             // 家の IP が変わっていたら SSH が閉じられているので、先にファイアウォールを直す（サーバーに付いているものを更新する）
             S.Current = new Server { InstanceId = inst.Id, Ip = inst.Ip };
-            try { EnsureFirewall(v); } catch (Exception ex) { Log.Write("ファイアウォールの更新に失敗: " + ex.Message); }
+            try { EnsureFirewall(v); } catch (Exception ex) { Log.Write(L.T("ファイアウォールの更新に失敗: ") + ex.Message); }
             S.Current = null;
 
             var target = new Server { InstanceId = inst.Id, Ip = inst.Ip, CreatedAt = FormatCreated(inst.Created) };
             return RestoreFrom(target, v, progress) +
-                   (found.Count > 1 ? "\n\n※ Vultr にこのアプリのサーバーが " + found.Count + " 台ありました。一番新しいものを使います。古いものは料金がかかり続けるので、Vultr の画面で確認して消してください。" : "");
+                   (found.Count > 1 ? L.F("\n\n※ Vultr にこのアプリのサーバーが {0} 台ありました。一番新しいものを使います。古いものは料金がかかり続けるので、Vultr の画面で確認して消してください。", found.Count) : "");
         }
 
         // 自分で用意したサーバーから戻す（IP とユーザー名を入れてもらう）
         public string RecoverManual(string ip, string user, Action<string> progress)
         {
-            if (!Ssh.ValidIp(ip)) throw new Exception("IP の形が正しくありません（例：123.45.67.89）。");
-            if (!Ssh.ValidUser(user)) throw new Exception("ユーザー名の形が正しくありません（例：ubuntu）。");
+            if (!Ssh.ValidIp(ip)) throw new Exception(L.T("IP の形が正しくありません（例：123.45.67.89）。"));
+            if (!Ssh.ValidUser(user)) throw new Exception(L.T("ユーザー名の形が正しくありません（例：ubuntu）。"));
             if (!System.IO.File.Exists(Ssh.KeyFile))
-                throw new Exception("サーバーに入るための鍵（ssh フォルダ）も消えているため、復元できません。");
+                throw new Exception(L.T("サーバーに入るための鍵（ssh フォルダ）も消えているため、復元できません。"));
             var key = Ssh.PinnedKey(ip);
             if (key == null)
-                throw new Exception("このサーバーの鍵の記録（ssh フォルダの known_hosts）が見つからないため、なりすましでないことを確かめられません。復元できません。");
+                throw new Exception(L.T("このサーバーの鍵の記録（ssh フォルダの known_hosts）が見つからないため、なりすましでないことを確かめられません。復元できません。"));
             var target = new Server { Ip = ip, SshUser = user, Manual = true, HostKey = key, CreatedAt = "", RegionName = "自分で用意したサーバー" };
             return RestoreFrom(target, null, progress);
         }
@@ -729,13 +783,13 @@ namespace Riftgate
 
         string RestoreCore(Server inst, Vultr v, Action<string> progress)
         {
-            progress("サーバーから設定を読んでいます…");
+            progress(L.T("サーバーから設定を読んでいます…"));
             Settings b = null;
             var rb = Ssh.Exec(inst.Ip, "cat " + Ssh.BackupPath, null, 30);
             if (rb.Item1 == 0)
             {
                 try { b = Validate(Json.Read<Settings>(rb.Item2.Substring(Math.Max(0, rb.Item2.IndexOf('{'))))); }
-                catch (Exception ex) { Log.Write("サーバーの控えが使えません: " + ex.Message); b = null; }
+                catch (Exception ex) { Log.Write(L.T("サーバーの控えが使えません: ") + ex.Message); b = null; }
             }
             if (b == null) b = Validate(FromServerConfig(inst.Ip));
 
@@ -767,8 +821,8 @@ namespace Riftgate
             string note;
             try
             {
-                if (v == null) throw new Exception("自分で用意したサーバーなので、会社の通信量は読みません");
-                progress("Vultr から今月の通信量を読んでいます…");
+                if (v == null) throw new Exception(L.T("自分で用意したサーバーなので、会社の通信量は読みません"));
+                progress(L.T("Vultr から今月の通信量を読んでいます…"));
                 long total = v.MonthTotalBytes(inst.InstanceId);
                 long known = S.Friends.Sum(f => f.UsedBytes);
                 if (S.Friends.Count > 0 && total > known)
@@ -776,35 +830,34 @@ namespace Riftgate
                     long each = (total - known) / S.Friends.Count;
                     foreach (var f in S.Friends) f.UsedBytes += each;
                     S.UsageEstimated = true;
-                    note = "今月の使用量：Vultr の合計 " + (total / 1e9).ToString("0.0") + " GB のうち、記録に無かった " +
-                           ((total - known) / 1e9).ToString("0.0") + " GB を " + S.Friends.Count + " 人で割って足しました。";
+                    note = L.F("今月の使用量：Vultr の合計 {0} GB のうち、記録に無かった {1} GB を {2} 人で割って足しました。", (total / 1e9).ToString("0.0"), ((total - known) / 1e9).ToString("0.0"), S.Friends.Count);
                 }
-                else note = "今月の使用量：記録どおりに戻しました。";
+                else note = L.T("今月の使用量：記録どおりに戻しました。");
             }
             catch (Exception ex)
             {
-                Log.Write("Vultr の通信量が読めませんでした: " + ex.Message);
-                note = v == null ? "今月の使用量：サーバーの控えの数字のままです。" : "今月の使用量：Vultr から読めなかったので、サーバーの控えの数字のままです。";
+                Log.Write(L.T("Vultr の通信量が読めませんでした: ") + ex.Message);
+                note = v == null ? L.T("今月の使用量：サーバーの控えの数字のままです。") : L.T("今月の使用量：Vultr から読めなかったので、サーバーの控えの数字のままです。");
             }
 
             S.RecoveryPending = false;
             S.Save();
-            progress("サーバーの設定を新しい ID で書き直しています…");
+            progress(L.T("サーバーの設定を新しい ID で書き直しています…"));
             lock (sshGate) PushCore();
-            progress("つながるか確かめています…");
+            progress(L.T("つながるか確かめています…"));
             bool ok = SelfTest(S.Current.Ip, 4);
-            Log.Write("復元しました: サーバー " + inst.Ip + "、友達 " + S.Friends.Count + " 人。" + note);
-            return "復元しました。\n\nサーバー：" + inst.Ip + "\n友達：" + S.Friends.Count + " 人（リンクはそのまま使えます）\n" + note +
-                   (S.Friends.Count > 0 && S.Friends.All(f => f.Name.StartsWith("友達")) ? "\n友達の名前は戻せなかったので「友達1」などにしています。" : "") +
-                   "\n\n友達の一覧に、知らない人が入っていないか確認してください。" +
-                   (ok ? "" : "\n\n※ 接続テストには失敗しました。「接続テスト」でもう一度試してください。");
+            Log.Write(L.F("復元しました: サーバー {0}、友達 {1} 人。", inst.Ip, S.Friends.Count) + note);
+            return L.F("復元しました。\n\nサーバー：{0}\n友達：{1} 人（リンクはそのまま使えます）\n", inst.Ip, S.Friends.Count) + note +
+                   (S.Friends.Count > 0 && S.Friends.All(f => f.Name.StartsWith(L.T("友達"))) ? L.T("\n友達の名前は戻せなかったので「友達1」などにしています。") : "") +
+                   L.T("\n\n友達の一覧に、知らない人が入っていないか確認してください。") +
+                   (ok ? "" : L.T("\n\n※ 接続テストには失敗しました。「接続テスト」でもう一度試してください。"));
         }
 
         // 控えが無いとき：VPS の Xray の設定から鍵と友達の ID を戻す（名前は戻らない）
         Settings FromServerConfig(string ip)
         {
             var r = Ssh.Exec(ip, "cat " + CloudInit.Dir + "/config.json", null, 30);
-            if (r.Item1 != 0) throw new Exception("サーバーの設定が読めませんでした: " + r.Item2);
+            if (r.Item1 != 0) throw new Exception(L.T("サーバーの設定が読めませんでした: ") + r.Item2);
             var o = Json.Obj(r.Item2.Substring(r.Item2.IndexOf('{')));
             var inb = (Dictionary<string, object>)((System.Collections.ArrayList)o["inbounds"])[0];
             var rs = (Dictionary<string, object>)((Dictionary<string, object>)inb["streamSettings"])["realitySettings"];
@@ -819,9 +872,9 @@ namespace Riftgate
             {
                 var email = c.ContainsKey("email") ? c["email"] as string : "";
                 if (c.ContainsKey("reverse") || email == "selftest" || email == "selftest-home") continue;
-                b.Friends.Add(new Friend { Name = "友達" + (++n), Uuid = c["id"] as string });
+                b.Friends.Add(new Friend { Name = L.T("友達") + (++n), Uuid = c["id"] as string });
             }
-            Log.Write("サーバーに控えが無かったので、Xray の設定から戻しました（友達の名前は戻せません。上限で止めていた友達も戻せません）");
+            Log.Write(L.T("サーバーに控えが無かったので、Xray の設定から戻しました（友達の名前は戻せません。上限で止めていた友達も戻せません）"));
             return b;
         }
 
@@ -839,11 +892,11 @@ namespace Riftgate
                 if (minutes > 0) S.StartHome(f, minutes);   // あなたが選んだときは順番待ちから外す（人数の上限も超えてよい）
                 else { f.HomeUntil = null; f.QueuedAt = null; f.QueueMinutes = 0; }
                 S.Save();
-                progress("サーバーの設定を書き換えています…");
+                progress(L.T("サーバーの設定を書き換えています…"));
                 PushCore();
             }
             if (minutes <= 0) return true;
-            progress("家から出られるか確かめています…");
+            progress(L.T("家から出られるか確かめています…"));
             Thread.Sleep(2000);
             return SelfTest(S.Current.Ip, 3, viaHome: true);
         }

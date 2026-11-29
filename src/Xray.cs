@@ -27,7 +27,7 @@ namespace Riftgate
                 if (File.Exists(ExePath) && Sha256(File.ReadAllBytes(ExePath)) == want) return;
                 KillStale();
                 File.WriteAllBytes(ExePath, bytes);
-                if (Sha256(File.ReadAllBytes(ExePath)) != want) throw new Exception("xray.exe の展開に失敗しました");
+                if (Sha256(File.ReadAllBytes(ExePath)) != want) throw new Exception(L.T("xray.exe の展開に失敗しました"));
             }
         }
 
@@ -70,7 +70,7 @@ namespace Riftgate
         public static Tuple<string, string> GenerateWg()
         {
             var kp = GenerateKeyPair("wg");
-            if (!IsWgKey(kp.Item1) || !IsWgKey(kp.Item2)) throw new Exception("WireGuard の鍵の作成に失敗しました");
+            if (!IsWgKey(kp.Item1) || !IsWgKey(kp.Item2)) throw new Exception(L.T("WireGuard の鍵の作成に失敗しました"));
             return kp;
         }
 
@@ -91,7 +91,7 @@ namespace Riftgate
                 if (k == "PrivateKey" || k == "Private key") priv = v;
                 else if (k.StartsWith("Password") || k == "Public key") pub = v;
             }
-            if (priv == null || pub == null) throw new Exception("鍵の作成に失敗しました（xray の出力の形が想定と違います）");
+            if (priv == null || pub == null) throw new Exception(L.T("鍵の作成に失敗しました（xray の出力の形が想定と違います）"));
             return Tuple.Create(priv, pub);
         }
 
@@ -99,7 +99,7 @@ namespace Riftgate
 
         public static string PublicKeyFrom(string privateKey)
         {
-            if (!IsKey(privateKey)) throw new Exception("鍵の形が正しくありません");
+            if (!IsKey(privateKey)) throw new Exception(L.T("鍵の形が正しくありません"));
             var o = RunCapture("x25519 -i " + privateKey);
             foreach (var raw in o.Split('\n'))
             {
@@ -107,7 +107,7 @@ namespace Riftgate
                 int i = l.IndexOf(':');
                 if (i > 0 && (l.StartsWith("Password") || l.StartsWith("Public key"))) return l.Substring(i + 1).Trim();
             }
-            throw new Exception("公開鍵を作れませんでした: " + o);
+            throw new Exception(L.T("公開鍵を作れませんでした: ") + o);
         }
 
         // 偽装先（REALITY の相手）を選ぶ。VPS の場所に近い大きなサイトの候補を、毎回ばらばらの順で試し、
@@ -128,11 +128,11 @@ namespace Riftgate
                 try
                 {
                     if (works(host)) return host;
-                    Log.Write("偽装先の候補 " + host + " は使えませんでした");
+                    Log.Write(L.F("偽装先の候補 {0} は使えませんでした", host));
                 }
-                catch (Exception ex) { Log.Write("偽装先の確認に失敗（" + host + "）: " + ex.Message); }
+                catch (Exception ex) { Log.Write(L.F("偽装先の確認に失敗（{0}）: {1}", host, ex.Message)); }
             }
-            throw new Exception("偽装先に使えるサイトが見つかりませんでした。別の場所を選んでください。");
+            throw new Exception(L.T("偽装先に使えるサイトが見つかりませんでした。別の場所を選んでください。"));
         }
 
         public static string TestConfig(string json)
@@ -323,7 +323,7 @@ namespace Riftgate
                 var v4 = System.Net.Dns.GetHostAddresses(host).FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
                 if (v4 != null) return v4 + ":" + port;
             }
-            catch (Exception ex) { Log.Write("WARP の入口の名前が引けません: " + ex.Message); }
+            catch (Exception ex) { Log.Write(L.T("WARP の入口の名前が引けません: ") + ex.Message); }
             return WarpFallbackV4 + ":" + port;
         }
 
@@ -363,8 +363,9 @@ namespace Riftgate
             // ・家の回線に流れる量も、ゲームの動画の分だけにする
             home.AddRange(s.Friends.Where(f => s.IsHome(f) && !s.IsOver(f)).Select(f => Friend.VideoPrefix + f.Uuid));
             var yt = HomeDomains.Select(d => "domain:" + d).ToArray();
-            rules.Add(D("inboundTag", new[] { "in" }, "user", home, "domain", yt, "network", "tcp", "port", "80,443", "outboundTag", ReverseTag));
-            rules.Add(D("inboundTag", new[] { "in" }, "user", home, "domain", yt, "network", "udp", "port", "443", "outboundTag", ReverseTag));
+            var sites = s.HomeSiteList.Select(d => "domain:" + d).ToArray();   // 家へ回すサイト（あなたが決めたもの。最初は YouTube）
+            rules.Add(D("inboundTag", new[] { "in" }, "user", home, "domain", sites, "network", "tcp", "port", "80,443", "outboundTag", ReverseTag));
+            rules.Add(D("inboundTag", new[] { "in" }, "user", home, "domain", sites, "network", "udp", "port", "443", "outboundTag", ReverseTag));
             // ほかの友達の YouTube は Cloudflare WARP から出す（データセンターの IP で拒否されないように。PC がオフでも効く）
             if (s.HasWarp) rules.Add(D("inboundTag", new[] { "in" }, "domain", yt, "outboundTag", WarpTag));
             rules.Add(D("inboundTag", new[] { "in" }, "outboundTag", "direct"));
