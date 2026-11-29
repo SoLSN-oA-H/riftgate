@@ -65,7 +65,7 @@ In this mode, changing the IP and creating/deleting the server are done in your 
 ### Friends
 - **Windows**: start `RiftgateClient.exe` → paste the link → "Connect". Normally, apps that follow the Windows proxy setting (browsers, the Discord app, etc.) go through the relay. Sites in mainland China connect directly, without the relay
   - "Connect games directly (when using an accelerator)" (on by default): in normal mode, the game's (VRChat's) login and world downloads connect directly instead of through the relay. Game accelerators keep working and relay traffic is not used. When off, these go through the relay and conflict with accelerators (game match traffic never goes through the relay in normal mode either way; in-game videos need global mode either way). It can be switched while connected. It is an exception in the Windows proxy setting, so **it has no effect in global mode** (it turns grey and says so). Only VRChat is in the list for now; other games will be added when they conflict
-  - **Global mode** ("route all apps"): creates a virtual network adapter (Wintun) and sends all of the PC's traffic (including UDP, voice and games) through the relay. Requires administrator approval (asked every time you connect). **YouTube inside the game (VRChat) only plays in global mode with "send game videos out through home" turned on** (YouTube rejected both the VPS's IP and WARP). Works together with game accelerators (verified on a friend's PC in China: accelerator speed and in-game videos at the same time)
+  - **Global mode** ("route all apps"): creates a virtual network adapter (Wintun) and sends all of the PC's traffic (including UDP, voice and games) through the relay. Requires administrator approval (asked every time you connect). **YouTube inside the game (VRChat) only plays in global mode with "send game videos out through home" turned on** (YouTube refuses playback from the VPS's IP and WARP). Works together with game accelerators
   - While connected, "Speed test" measures the round-trip time (ms) to the VPS and to YouTube, and the download speed (Mbps). The result can be copied and sent
   - The window shows **this month's usage and limit** (updated by the VPS every minute)
   - From the "game video (yt-dlp)" line, friends can **send in-game videos and yt-dlp downloads out through your home connection** themselves, for 30 minutes to 24 hours (switches within about 3 minutes, with a seconds counter while waiting; in-game videos in VRChat need global mode)
@@ -80,8 +80,8 @@ In this mode, changing the IP and creating/deleting the server are done in your 
 - **Rename friends**: right-click a friend → "Rename…". Only the name shown on your side changes; the friend's link and settings stay the same
 - **Usage**: shows "in use", exit, and today's and this month's traffic for each friend (updated every 2 minutes)
 - **Settings backup**: friends' names and usage are also backed up on the VPS. If the settings on your PC break, you can restore them by entering the API key (friends' links stay the same)
-- **Friend app distribution**: the latest friend app built into `Riftgate.exe` is placed on the VPS, and friend apps download it through the relay (no need to reach GitHub from China)
-- **YouTube via Cloudflare WARP**: YouTube sometimes refuses video requests from data-center IPs (the VPS), for example from in-game video players. So the VPS registers with the free Cloudflare WARP automatically and sends only YouTube traffic through it (registration is done from the VPS; your home IP is not used). When WARP is refused too, use "send game videos out through home" (in tests from China, in-game videos were refused from both the VPS's IP and WARP, and played from the home IP)
+- **Friend app distribution**: the latest friend app built into `Riftgate.exe` is placed on the VPS, and friend apps download it through the relay (friends can update even if they can't reach GitHub)
+- **YouTube via Cloudflare WARP**: YouTube sometimes refuses video requests from data-center IPs (the VPS), for example from in-game video players. So the VPS registers with the free Cloudflare WARP automatically and sends only YouTube traffic through it (registration is done from the VPS; your home IP is not used). When WARP is refused too, use "send game videos out through home"
 - **Works while your PC is off**: the relay runs on the VPS alone, so friends can use it even when your PC is off. The VPS also counts traffic every minute, **stops friends who go over their limit, and restores them when the month changes**. The usage shown in the friend app is updated every minute too. When you turn your PC on, it collects the usage from while it was off
 
 ## Security
@@ -99,19 +99,19 @@ In this mode, changing the IP and creating/deleting the server are done in your 
 
 ## Not yet verified
 
-- Behavior on real Vultr (tested with a server that imitates the Vultr API and with Ubuntu on a PC). Verified on a self-provided server (Oracle Cloud free tier, x86_64)
-- Long-term stability from China (connecting, about 70 ms to YouTube and about 10 Mbps download have been verified)
-- Long use of global mode with all of the PC's traffic (in a test routing only test destinations, TCP, UDP and DNS went through the relay and everything was restored after stopping). Discord voice calls themselves
-- "Restore previous version" in practice (automatic updates were verified on a friend's PC in China)
-- The waiting line with 4 or more people using "send game videos out through home" at once (verified in tests)
-- Whether in-game videos in VRChat play with the current design (only the video ID goes through home) (downloads with yt-dlp were verified on a friend's PC in China)
+- Behavior on real Vultr
+- Long-term stability
+- Long use of global mode with all of the PC's traffic, and Discord voice calls through it
+- "Restore previous version" in practice
+- The waiting line with 4 or more people using "send game videos out through home" at once
+- Whether in-game videos in VRChat play with the current design (only the video ID goes through home)
 - The exact format of Vultr's bandwidth API and the real allowance including the account's free bandwidth (advertised as 2 TB/month). The app calculates conservatively using only the server plan's allowance
 
 ## Known limitations
 
 - Encrypted BitTorrent and other non-web traffic can't be fully blocked when leaving from the VPS
 - YouTube blocks yt-dlp (in-game videos and downloads) as a possible "bot" from both the VPS's IP and WARP. Using yt-dlp needs "send game videos out through home"
-- The friend app's normal mode only routes apps that follow the Windows proxy setting (browsers, the Discord app, etc.). UDP doesn't go through. Games and apps that ignore the proxy setting need global mode (Discord text chat, voice and screen sharing were reported to work from China in normal mode; voice probably connects directly, not through the relay)
+- The friend app's normal mode only routes apps that follow the Windows proxy setting (browsers, the Discord app, etc.). UDP doesn't go through. Games and apps that ignore the proxy setting need global mode
 - Global mode needs administrator rights. It can't be used from a non-administrator Windows account
 - Even with "send game videos out through home" on, only YouTube opened by the game (VRChat.exe) and yt-dlp.exe goes through your home. The in-game video player ignores the proxy setting, so friends need global mode. If the friend is logged in to YouTube inside the game, that account is linked to your home IP
 - Updates only work for friends connected with a new link that contains the signing public key (send a new link to friends with old links)
@@ -140,8 +140,6 @@ Requires the .NET SDK (6 or later).
 It downloads Xray, verifies its SHA-256, and builds the two exe files in `dist\` (the friend app is built first and embedded in your exe). To deliver a new version to friends, raise `Version` in `client\RiftgateClient.csproj` before building. Icons can be regenerated with `tools\make-icons.ps1`.
 
 ## Support the developer
-
-If this app helps you, supporting the developer is greatly appreciated (also available from "♥ 開発者を支援" (Support the developer) at the top right of the app).
 
 - [Ko-fi](https://ko-fi.com/SoL5noAH) (credit card, PayPal)
 - [爱发电 (Afdian)](https://afdian.com/a/SoL5noAH) (Alipay, WeChat Pay)
