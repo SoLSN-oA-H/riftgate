@@ -1,4 +1,4 @@
-﻿# アプリのアイコン（.ico）を作る。出力：src\app.ico（Riftgate）、client\app.ico（RiftgateClient）
+﻿# アプリのアイコン（.ico）を作る。出力：src\app.ico（Riftgate）、client\app.ico（RiftgateClient）と、README 用の docs\icon.png・docs\icon-client.png
 # 形：角丸の四角＋白い門（アーチ）＋門の中の光る裂け目。自分用（Riftgate）は濃い紫、友達用（Riftgate Client）は濃い青緑
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -94,5 +94,8 @@ function Write-Ico([string]$file, [Drawing.Color]$bg, [bool]$twoWay, [string]$pr
 
 $accentTop = [Drawing.Color]::FromArgb(0x5C, 0xEB, 0xFF)      # 裂け目の上：青白い光
 $accentBottom = [Drawing.Color]::FromArgb(0xC0, 0x6C, 0xFF)   # 裂け目の下：紫の光
-Write-Ico (Join-Path $root 'src\app.ico')    ([Drawing.Color]::FromArgb(0x2B, 0x17, 0x5E)) $true  $args[0]
-Write-Ico (Join-Path $root 'client\app.ico') ([Drawing.Color]::FromArgb(0x0E, 0x4A, 0x58)) $false $args[1]
+# README 用の画像（docs\icon.png・docs\icon-client.png）も一緒に作る（別の場所に出したいときは引数で指定）
+$pv0 = if ($args.Count -gt 0 -and $args[0]) { $args[0] } else { Join-Path $root 'docs\icon.png' }
+$pv1 = if ($args.Count -gt 1 -and $args[1]) { $args[1] } else { Join-Path $root 'docs\icon-client.png' }
+Write-Ico (Join-Path $root 'src\app.ico')    ([Drawing.Color]::FromArgb(0x2B, 0x17, 0x5E)) $true  $pv0
+Write-Ico (Join-Path $root 'client\app.ico') ([Drawing.Color]::FromArgb(0x0E, 0x4A, 0x58)) $false $pv1
