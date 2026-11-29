@@ -937,10 +937,45 @@ namespace Riftgate
                         MessageBox.Show(this, L.T("新しい版を確認できませんでした。インターネットにつながっているか確かめてください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     else if (newer == null)
                         MessageBox.Show(this, L.F("最新版です（{0}）。", AppUpdate.Current.ToString(3)), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    else if (MessageBox.Show(this, L.F("新しい版（{0}）があります。今の版は {1} です。\nダウンロードのページを開きますか？\n\n（ダウンロードした Riftgate.exe を、今のものと置き換えてください。友達用アプリは、新しい版を起動すると自動で友達に配られます）", latest.Tag, AppUpdate.Current.ToString(3)),
+                    else if (newer.AssetUrl == null)
+                    {
+                        // 確かめられる exe が付いていないリリースは、ページを開くだけにする
+                        if (MessageBox.Show(this, L.F("新しい版（{0}）があります。今の版は {1} です。\nダウンロードのページを開きますか？\n\n（ダウンロードした Riftgate.exe を、今のものと置き換えてください。友達用アプリは、新しい版を起動すると自動で友達に配られます）", latest.Tag, AppUpdate.Current.ToString(3)),
+                                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                            OpenUrl(latest.Url);
+                    }
+                    else if (MessageBox.Show(this, L.F("新しい版（{0}）があります。今の版は {1} です。\n更新しますか？\n\nGitHub からダウンロードして確かめてから入れ替え、起動し直します（数十秒）。友達はその間もそのまま使えます。友達用アプリは、新しい版を起動すると自動で友達に配られます。", latest.Tag, AppUpdate.Current.ToString(3)),
                                              Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                        OpenUrl(latest.Url);
+                        SelfUpdate(newer);
                 }));
+            });
+        }
+
+        // 新しい版をダウンロードして入れ替え、起動し直す。入れ替えられないとき（書き込めない場所など）は、ページを開く
+        void SelfUpdate(AppUpdate.Release r)
+        {
+            if (busy) return;
+            bool ok = false;
+            Work(L.T("新しい版に更新しています"), (p, ct) => { AppUpdate.Download(r, p); ok = true; }, () =>
+            {
+                if (!ok) return;
+                try
+                {
+                    AppUpdate.Swap();
+                    Log.Write(L.F("{0} に更新しました。起動し直します", r.Tag));
+                    Process.Start(new ProcessStartInfo(AppUpdate.ExePath, "--restarted" + (Visible ? "" : " --minimized")) { UseShellExecute = false });
+                }
+                catch (Exception ex)
+                {
+                    Log.Write(L.T("更新の入れ替えに失敗: ") + ex.Message);
+                    AppUpdate.CleanUp();
+                    if (MessageBox.Show(this, L.T("新しい版に入れ替えられませんでした（exe のある場所に書き込めないなど）。\nダウンロードのページを開きますか？\n\n") + ex.Message,
+                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                        OpenUrl(r.Url);
+                    return;
+                }
+                exiting = true;
+                Close();
             });
         }
 

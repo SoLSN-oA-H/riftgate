@@ -26,7 +26,7 @@ A Windows app that lets friends far away use the internet through a VPS you set 
 - **The friend app updates itself**: new versions are delivered from the VPS and signed with a key only your PC has
 - **4 languages**: both apps are in Japanese, Chinese, English and Korean. The setup guide you send can be in your friend's language too (with an encrypted link that hides the IP)
 - **Dark mode**: both apps follow Windows' app mode (dark / light). You can also switch yourself with the ☾ / ☀ button at the bottom (right-click it to follow Windows again)
-- **Update checks**: your app checks GitHub for new versions, and the friend app updates itself every time it starts
+- **Update checks**: your app's "Update" button downloads the new version from GitHub, verifies its SHA-256 and replaces itself (from 1.2.5), and the friend app updates itself every time it starts
 
 ## Download
 
