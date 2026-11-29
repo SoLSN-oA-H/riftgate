@@ -1,0 +1,875 @@
+﻿using System;
+using System.IO;
+using System.Diagnostics;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace RiftgateClient
+{
+    class ClientForm : Form
+    {
+        readonly Settings S;
+        readonly XrayProcess xray = new XrayProcess();
+        readonly NotifyIcon tray = new NotifyIcon();
+        readonly bool startHidden;
+        bool connected, busy, exiting, hintShown;
+        string state = "off"; // off / connecting / on / ng
+        string notice;        // 前回の異常終了のお知らせ（未接続の行に出す。つないだら消す）
+        int latency = -1;
+
+        readonly Label lblStatus = new Label(), lblDetail = new Label(), lblLinkHelp = new Label(), lblNode = new Label();
+        readonly TextBox txtLink = new TextBox();
+        readonly Button btnSaveLink = new Button(), btnConnect = new Button(), btnSpeed = new Button();
+        readonly Label lblSpeed = new Label();
+        readonly LinkLabel lnkCopy = new LinkLabel();
+        string speedText;   // 最後の速度テストの結果（コピー用）
+        bool testing;
+        readonly LinkLabel lnkChange = new LinkLabel(), lnkLang = new LinkLabel(), lnkLog = new LinkLabel();
+        readonly CheckBox chkAuto = new CheckBox(), chkTun = new CheckBox(), chkGame = new CheckBox();
+        readonly Timer watch = new Timer { Interval = 5000 };
+        bool tunActive;   // 今のつながりが全局モードか
+        readonly Label lblUsage = new Label();
+        readonly LinkLabel lnkUpdate = new LinkLabel();
+        // ゲームの中の動画の出口（友達が自分で変える）。wantExit：送ったお願い（-1 = なし）
+        readonly LinkLabel lnkExit = new LinkLabel();
+        readonly Timer exitTimer = new Timer { Interval = 1000 };   // 待っている間は 1 秒ごとに表示を進める
+        int exitTicks;
+        bool exitSending;   // サーバーにお願いを送っている最中
+        int wantExit = -1;
+        DateTime wantAt;
+        DateTime? wantPrevHome;
+        readonly Timer infoTimer = new Timer { Interval = 5 * 60 * 1000 };
+        int infoTicks;
+        UsageInfo usage;          // 最後に読んだ今月の使用量
+        UpdateInfo readyUpdate;   // ダウンロードして確かめ済みの新しい版
+        UpdateInfo mustUpdate;    // 起動時に見つかった新しい版（入れ替えるまで、つなげない）
+        bool updating;
+
+        public ClientForm(Settings s, bool hidden, string notice, bool connectNow = false)
+        {
+            S = s;
+            startHidden = hidden;
+            Text = Info.Title;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            ClientSize = new Size(440, 464);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.White;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            Build();
+            ApplyLang();
+            RefreshUi();
+
+            // xray が落ちたら気づく
+            watch.Tick += (o, e) => { if (connected && !busy && !xray.Running) { Log.Write("xray stopped"); Disconnect(); state = "ng"; RefreshUi(); } };
+            watch.Start();
+
+            this.notice = notice;
+            RefreshUi();
+            Shown += (o, e) =>
+            {
+                if (startHidden) BeginInvoke((Action)Hide);
+                // 起動したら、まず新しい版があるか確かめる（あれば入れ替えてから。古い版のままでは使えない）
+                StartupUpdateCheck((connectNow || S.AutoConnect) && VlessLink.Parse(S.Link) != null);
+            };
+        }
+
+        void Build()
+        {
+            lblStatus.SetBounds(20, 16, 400, 36);
+            lblDetail.SetBounds(22, 54, 400, 44);
+            lblDetail.ForeColor = Color.DimGray;
+            lblDetail.UseCompatibleTextRendering = true; // スペースの無い日本語・中国語も折り返す
+
+            lblLinkHelp.SetBounds(20, 108, 400, 24);
+            txtLink.SetBounds(20, 134, 310, 28);
+            btnSaveLink.SetBounds(338, 132, 82, 32);
+            btnSaveLink.Click += (o, e) => SaveLink();
+
+            lblNode.SetBounds(20, 108, 400, 24);
+            lblNode.ForeColor = Color.DimGray;
+            lblUsage.SetBounds(20, 132, 400, 24);
+            lblUsage.ForeColor = Color.DimGray;
+            lnkChange.SetBounds(20, 156, 200, 24);
+            lnkChange.LinkClicked += (o, e) =>
+            {
+                if (busy || updating || state == "checking" || state == "updating") return;
+                if (connected) Disconnect();
+                S.Link = null; S.Save(); state = "off"; mustUpdate = null;
+                RefreshUi();
+            };
+
+            // 速度テスト（つないでいるときだけ）
+            btnSpeed.SetBounds(20, 188, 120, 34);
+            btnSpeed.Click += (o, e) => SpeedTest();
+            lblSpeed.SetBounds(150, 184, 270, 44);
+            lblSpeed.UseCompatibleTextRendering = true;
+            lnkCopy.SetBounds(300, 156, 120, 24);
+            lnkCopy.TextAlign = ContentAlignment.TopRight;
+            lnkCopy.LinkClicked += (o, e) =>
+            {
+                if (speedText == null) return;
+                Clipboard.SetText(speedText);
+                lnkCopy.Text = L.T("コピーしました");
+            };
+
+            btnConnect.SetBounds(20, 238, 400, 56);
+            btnConnect.Click += (o, e) =>
+            {
+                if (connected) { Disconnect(); state = "off"; RefreshUi(); }
+                else if (mustUpdate != null) CheckUpdate();   // 新しい版があるときは、このボタンが「更新」になる
+                else Connect();
+            };
+
+            lnkExit.SetBounds(20, 306, 400, 24);
+            lnkExit.LinkClicked += (o, e) => ExitMenu().Show(lnkExit, new Point(0, lnkExit.Height));
+            exitTimer.Tick += (o, e) =>
+            {
+                exitTicks++;
+                if (exitSending) { RefreshUi(); return; }
+                if (ExitPending || (usage?.Queue ?? 0) > 0)
+                {
+                    if (exitTicks % 20 == 0 && connected && !busy) RefreshInfo(false);   // 20 秒ごとにサーバーに聞く
+                    RefreshUi();   // 待っている秒数を進める
+                    return;
+                }
+                if (!(usage?.HomeActive ?? false)) { exitTimer.Stop(); RefreshUi(); return; }
+                if (exitTicks % 30 == 0) RefreshUi();   // 残り時間の表示を進める
+            };
+
+            chkGame.SetBounds(20, 332, 400, 28);
+            chkGame.Checked = S.GameDirect;
+            chkGame.CheckedChanged += (o, e) =>
+            {
+                if (S.GameDirect == chkGame.Checked) return;
+                S.GameDirect = chkGame.Checked; S.Save();
+                // つないでいる最中でも、すぐ Windows の設定に反映する（このアプリが入れた設定のときだけ）
+                if (connected && !tunActive && SysProxy.IsOurs(S.Port)) SysProxy.Enable(S.Port, S.GameDirect);
+            };
+
+            chkTun.SetBounds(20, 360, 400, 28);
+            chkTun.Checked = S.Tun;
+            chkTun.CheckedChanged += (o, e) =>
+            {
+                if (S.Tun == chkTun.Checked) return;
+                S.Tun = chkTun.Checked; S.Save();
+                UpdateGameBox();
+                // つないでいる最中に切り替えたら、いったん切って新しいモードでつなぎ直す
+                // （全局モードにするときで管理者でなければ、Connect が管理者として起動し直す）
+                if (connected && !busy && tunActive != S.Tun)
+                {
+                    Disconnect();
+                    state = "off";
+                    RefreshUi();
+                    Connect();
+                }
+            };
+
+            chkAuto.SetBounds(20, 388, 400, 28);
+            chkAuto.Checked = S.AutoConnect;
+            chkAuto.CheckedChanged += (o, e) =>
+            {
+                S.AutoConnect = chkAuto.Checked; S.Save();
+                var err = SetAutoStart(chkAuto.Checked);
+                if (err != null) MessageBox.Show(this, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+
+            lnkLang.SetBounds(20, 430, 100, 24);
+            lnkLang.LinkClicked += (o, e) => { L.Lang = L.Lang == "zh" ? "ja" : "zh"; S.Lang = L.Lang; S.Save(); ApplyLang(); RefreshUi(); };
+            lnkUpdate.SetBounds(120, 430, 220, 24);
+            lnkUpdate.TextAlign = ContentAlignment.TopCenter;
+            lnkUpdate.LinkClicked += (o, e) => CheckUpdate();
+            lnkLog.SetBounds(340, 430, 80, 24);
+            lnkLog.TextAlign = ContentAlignment.TopRight;
+            // ログはメモ帳（Windows のもの）で開く。関連付けに任せない（管理者のときに、ほかのアプリを管理者で開かないように）
+            lnkLog.LinkClicked += (o, e) =>
+            {
+                try { Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"), "\"" + Paths.LogFile + "\"") { UseShellExecute = false }); }
+                catch { }
+            };
+
+            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lnkChange, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, lnkLang, lnkUpdate, lnkLog });
+
+            // つないでいる間は 5 分ごとに使用量を読み、1 時間ごとに新しい版を確かめる
+            infoTimer.Tick += (o, e) => { if (connected && !busy) RefreshInfo(++infoTicks % 12 == 0); };
+            infoTimer.Start();
+
+            tray.Icon = Icon ?? SystemIcons.Application;
+            tray.DoubleClick += (o, e) => ShowFromTray();
+            tray.Visible = true;
+        }
+
+        // 「ゲームは直接つなぐ」は Windows のプロキシ設定の例外リストなので、全局モードの間は効かない。
+        // 効いているように見えないよう、灰色にして一言そえる（チェックの状態はそのまま残す）
+        void UpdateGameBox()
+        {
+            chkGame.Enabled = !S.Tun;
+            chkGame.Text = L.T(S.Tun ? "ゲームは直接つなぐ（全局モードの間は効きません）" : "ゲームは直接つなぐ（加速器を使うとき）");
+        }
+
+        // 言語を変えたときは、文字とフォントを全部作り直す（作り直さない文が残らないように）
+        void ApplyLang()
+        {
+            Text = Info.Title;
+            Font = new Font(L.FontName, 10f);
+            lblStatus.Font = new Font(L.FontName, 16f, FontStyle.Bold);
+            btnConnect.Font = new Font(L.FontName, 14f, FontStyle.Bold);
+            lblLinkHelp.Text = L.T("友達からもらったリンクを貼り付けてください：");
+            btnSaveLink.Text = L.T("保存");
+            lnkChange.Text = L.T("リンクを変える");
+            chkAuto.Text = L.T("Windows の起動時に自動で接続");
+            chkTun.Text = L.T("全部のアプリを通す（Discord・ゲーム。要管理者）");
+            UpdateGameBox();
+            lnkLog.Text = L.T("ログ");
+            btnSpeed.Text = L.T("速度テスト");
+            lnkCopy.Text = L.T("結果をコピー");
+            lblSpeed.Font = new Font(L.FontName, 9f);
+            lnkExit.Font = new Font(L.FontName, 9f);   // 長い状態の文も 1 行に収まるように
+            lnkLang.Text = L.Lang == "zh" ? "日本語" : "中文";
+            var menu = new ContextMenuStrip();
+            menu.Items.Add(L.T("開く"), null, (o, e) => ShowFromTray());
+            var back = menu.Items.Add(L.T("前の版に戻す"), null, (o, e) => Rollback());
+            menu.Opening += (o, e) => back.Visible = File.Exists(Info.PrevFile);
+            menu.Items.Add(L.T("終了"), null, (o, e) => ExitApp());
+            tray.ContextMenuStrip = menu;
+        }
+
+        void RefreshUi()
+        {
+            var link = VlessLink.Parse(S.Link);
+            bool hasLink = link != null;
+            lblLinkHelp.Visible = txtLink.Visible = btnSaveLink.Visible = !hasLink;
+            lblNode.Visible = lnkChange.Visible = hasLink;
+            lblUsage.Visible = hasLink && usage != null;
+            if (usage != null)
+                lblUsage.Text = L.T("今月の使用量：") + FmtSize(usage.Used) + " / " + FmtSize(usage.Cap) +
+                                (usage.Updated is DateTime u ? "（" + u.ToString(u.Date == DateTime.Today ? "HH:mm" : "MM/dd HH:mm") + " " + L.T("時点") + "）" : "");   // 今日なら時刻だけ（幅に収まるように）
+            // ゲームの中の動画の出口：新しいサーバー（時刻と動画用の ID を返す）のときだけ出す
+            lnkExit.Visible = hasLink && usage?.Video != null && usage.Now != null;
+            lnkExit.Enabled = connected && !busy && !exitSending;
+            if (lnkExit.Visible) lnkExit.Text = ExitText();
+            lnkUpdate.Visible = hasLink;
+            lnkUpdate.Enabled = hasLink && !busy && !testing && !updating && state != "checking" && state != "updating";
+            lnkUpdate.Text = updating ? L.T("確認しています…") : readyUpdate != null ? L.T("アップデート（新しい版あり）") : L.T("アップデート");
+            lnkUpdate.Font = new Font(L.FontName, 10f, readyUpdate != null ? FontStyle.Bold : FontStyle.Regular);
+            if (hasLink) lblNode.Text = L.T("中継先：") + (string.IsNullOrEmpty(link.Name) ? Log.Mask(link.Host) : link.Name) +
+                                        (state == "on" && latency > 0 ? "　　" + L.T("速さ：") + latency + " ms" : "");
+
+            switch (state)
+            {
+                case "connecting": SetStatus(L.T("● 接続中…"), Color.DarkOrange, ""); break;
+                case "checking": SetStatus(L.T("● 更新を確認しています…"), Color.DarkOrange, ""); break;
+                case "updating": SetStatus(L.T("● 新しい版に更新しています…"), Color.DarkOrange, L.T("少し時間がかかります。")); break;
+                case "mustupdate": SetStatus(L.T("● 更新が必要です"), Color.DarkOrange, L.T("新しい版があります。更新しないと使えません。")); break;
+                case "on":
+                    SetStatus(L.T("● 接続しています"), Color.SeaGreen,
+                        (tunActive ? L.T("PC の全部のアプリ（Discord など）が中継を通ります。") : L.T("ブラウザで YouTube などが見られます。")) + "\n" +
+                        L.T("中国のサイトは中継を通さず、そのままつながります。"));
+                    break;
+                // 全局モードを始められなかったときは、その理由（notice）を出す
+                case "ng": SetStatus(L.T("● つながりません"), Color.Firebrick, notice ?? L.T("サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。")); break;
+                default: SetStatus(L.T("● 未接続"), Color.DimGray, notice ?? (hasLink ? L.T("ボタンを押すとつながります。") : "")); break;
+            }
+            btnConnect.Text = connected ? L.T("切断") : mustUpdate != null ? L.T("更新") : L.T("接続");
+            btnConnect.Enabled = hasLink && !busy && !testing && !updating && state != "checking" && state != "updating";
+            chkTun.Enabled = !busy && state != "checking" && state != "updating";   // つないでいる最中に変えたら、つなぎ直す
+            btnSpeed.Visible = connected;
+            btnSpeed.Enabled = connected && !busy && !testing;
+            lblSpeed.Visible = connected && (testing || speedText != null);
+            lnkCopy.Visible = connected && speedText != null && !testing;
+            if (testing) lblSpeed.Text = L.T("測っています…（20 秒ほど）");
+            btnConnect.BackColor = connected ? Color.WhiteSmoke : Color.FromArgb(0x1E, 0x88, 0x5A);
+            btnConnect.ForeColor = connected ? Color.Black : Color.White;
+            btnConnect.FlatStyle = FlatStyle.Flat;
+            btnConnect.FlatAppearance.BorderColor = Color.Silver;
+            if (!btnConnect.Enabled) { btnConnect.BackColor = Color.Gainsboro; btnConnect.ForeColor = Color.Gray; }
+        }
+
+        void SetStatus(string title, Color c, string detail)
+        {
+            lblStatus.Text = title;
+            lblStatus.ForeColor = c;
+            lblDetail.Text = detail;
+            var tip = L.T("Riftgate") + " - " + title.TrimStart('●', ' ');
+            tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+        }
+
+        void SaveLink()
+        {
+            var link = VlessLink.Parse(txtLink.Text);
+            if (link == null)
+            {
+                MessageBox.Show(this, L.T("リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            S.Link = txtLink.Text.Trim();
+            S.Save();
+            txtLink.Text = "";
+            RefreshUi();
+            Connect();
+        }
+
+        void Connect()
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (link == null || busy || mustUpdate != null || state == "checking" || state == "updating") return;
+            // 全局モードは管理者権限が要る。今が管理者でなければ、管理者として起動し直してからつなぐ
+            if (S.Tun && !Admin.IsElevated) { RelaunchElevated(); return; }
+            bool tun = S.Tun;
+            busy = true;
+            state = "connecting";
+            RefreshUi();
+            Task.Run(() =>
+            {
+                int ms = -1, port = 0;
+                try
+                {
+                    // ポートは使う直前に空きを確かめる（ほかのプログラムが先に使っていたら、そこに通信を流さない）
+                    port = Net.PortFree(Xray.PreferredHttpPort) ? Xray.PreferredHttpPort : Net.AnyFreePort();
+                    if (tun && !System.Net.IPAddress.TryParse(link.Host, out _))
+                    {
+                        var ip = Array.Find(System.Net.Dns.GetHostAddresses(link.Host), a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+                        if (ip == null) throw new Exception("cannot resolve server");
+                        link = link.WithHost(ip.ToString());
+                    }
+                    if (tun)
+                    {
+                        // 漏れ止めは「DNS のポート（53・853）を止める」段階から始める（一番強い段階の「Windows の DNS クライアント」は
+                        // ほかのソフトの WFP とぶつかりやすい）。前にうまくいった段階を覚えておき、そこから始める。
+                        // ぶつかって始められないときは、さらに弱めてやり直す
+                        int start = Math.Max(1, Math.Min(Xray.LeakLevels.Length - 1, S.TunLeakLevel));
+                        for (int level = start; level < Xray.LeakLevels.Length; level++)
+                        {
+                            if (level > start) System.Threading.Thread.Sleep(3000);   // 前の仮想ネットワークカードが消えるのを待つ
+                            xray.Start(Xray.TunConfig(link, port, level, S.VideoUuid));
+                            bool ready = Net.WaitTunReady(() => xray.Running, 15000);  // 通信が TUN を通る状態になるまで待つ
+                            var err = xray.LastError ?? "";
+                            if (ready)
+                            {
+                                if (S.TunLeakLevel != level) { S.TunLeakLevel = level; S.Save(); }
+                                break;
+                            }
+                            if (xray.Running && !(err.Contains("autoSystemWfpBlockLeak") || err.Contains("Fwpm"))) break;
+                            Log.Write("tun: leak protection level " + level + " failed, retrying with level " + (level + 1));
+                        }
+                    }
+                    else
+                    {
+                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid));
+                        System.Threading.Thread.Sleep(800);
+                    }
+                    // 自分の xray が動いていて、そのポートを使っていることを確かめてから試す
+                    if (xray.Running && !Net.PortFree(port)) ms = Net.Test(port);
+                    if (!xray.Running) ms = -1;
+                }
+                catch (Exception ex) { Log.Write("connect: " + ex.Message); }
+                BeginInvoke((Action)(() =>
+                {
+                    busy = false;
+                    if (exiting) { xray.Stop(); return; }
+                    if (ms > 0)
+                    {
+                        if (!tun)
+                        {
+                            // 元の設定を控えてから、Windows のプロキシを自分に向ける。
+                            // 落ちても次の Windows 起動時に必ず戻るよう、戻す予約も入れる
+                            if (!SysProxy.IsOurs(S.Port)) S.Backup = SysProxy.Read();
+                            S.Port = port;
+                            S.Save();
+                            RestoreAtLogon.Set(File.Exists(InstalledExe) ? InstalledExe : Application.ExecutablePath);
+                            SysProxy.Enable(port, S.GameDirect);
+                        }
+                        else S.Port = port;   // 全局モードは Windows のプロキシ設定を使わない（速度テストのポートだけ覚える）
+                        connected = true;
+                        tunActive = tun;
+                        latency = ms;
+                        state = "on";
+                        notice = null;
+                        Log.Write("connected " + ms + " ms" + (tun ? " (tun)" : ""));
+                        RefreshInfo(true);
+                    }
+                    else
+                    {
+                        xray.Stop();
+                        state = "ng";
+                        notice = tun && !string.IsNullOrEmpty(xray.LastError) ? L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。") : null;
+                    }
+                    RefreshUi();
+                }));
+            });
+        }
+
+        // 送ったお願いが、まだホストの PC で反映されていない（6 分たったらあきらめる）
+        bool ExitPending =>
+            wantExit >= 0 && DateTime.UtcNow - wantAt < TimeSpan.FromMinutes(6) && usage != null &&
+            (wantExit > 0 ? !(usage.HomeActive && usage.Home != wantPrevHome) : usage.HomeActive);
+
+        static string Span(TimeSpan t) =>
+            t.TotalMinutes >= 90 ? string.Format(L.T("{0} 時間"), Math.Round(t.TotalHours)) : string.Format(L.T("{0} 分"), Math.Max(1, (int)Math.Ceiling(t.TotalMinutes)));
+
+        string ExitText()
+        {
+            if (exitSending) return L.T("ゲーム動画（yt-dlp）：送っています…");
+            if (usage.Queue > 0) return string.Format(L.T("ゲーム動画（yt-dlp）：順番待ち {0} 番、10 分以内"), usage.Queue);
+            if (ExitPending)
+            {
+                if (!usage.HostOn) return L.T("ゲーム動画（yt-dlp）：友達の PC が切れています");
+                var w = DateTime.UtcNow - wantAt;   // 待っている時間（止まっていないことがわかるように、秒まで出す）
+                return string.Format(L.T("ゲーム動画（yt-dlp）：切替中 {0}（最大 3 分）"), (int)w.TotalMinutes + ":" + w.Seconds.ToString("00"));
+            }
+            if (usage.HomeActive)
+                return string.Format(L.T(usage.Waiting > 0 ? "ゲーム動画（yt-dlp）：友達の家、あと {0}・待ちあり" : "ゲーム動画（yt-dlp）：友達の家、あと {0}"),
+                                     Span(usage.Home.Value - usage.ServerNow.Value));
+            return L.T("ゲーム動画（yt-dlp）：ふつう");
+        }
+
+        ContextMenuStrip ExitMenu()
+        {
+            var m = new ContextMenuStrip { Font = new Font(L.FontName, 10f) };
+            // 連打で回数を無駄にしないように：送っている間・切り替え中・回数を使い切ったときは選べなくする
+            long left = usage?.Left ?? -1;
+            if (left >= 0 && wantExit >= 0 && ExitPending) left = Math.Max(0, left - 1);   // 送ったお願いの分（サーバーの表に出るまで）
+            bool busyExit = exitSending || ExitPending;
+            bool used = left == 0;
+            if (busyExit) m.Items.Add(L.T("切り替え中です。終わるまでお待ちください")).Enabled = false;
+            else if (used)
+                m.Items.Add(string.Format(L.T("切り替えの回数を使い切りました（{0}後にまた使えます）"),
+                    usage?.Reset is DateTime r && usage.ServerNow is DateTime n && r > n ? Span(r - n) : Span(TimeSpan.FromHours(1)))).Enabled = false;
+            else if (left > 0) m.Items.Add(string.Format(L.T("この 1 時間に、あと {0} 回切り替えられます"), left)).Enabled = false;
+            if (m.Items.Count > 0) m.Items.Add(new ToolStripSeparator());
+            foreach (var min in new[] { 30, 60, 180, 1440 })
+            {
+                int mm = min;
+                m.Items.Add(string.Format(L.T("友達の家の回線を使う：{0}"), Span(TimeSpan.FromMinutes(mm))), null, (o, e) => RequestExit(mm)).Enabled = !busyExit && !used;
+            }
+            var back = m.Items.Add(L.T("ふつうに戻す"), null, (o, e) => RequestExit(0));
+            back.Enabled = !busyExit && !used && usage != null && (usage.HomeActive || usage.Queue > 0);
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(L.T("全局モードのときだけ効きます（VRChat の中の動画・yt-dlp）")).Enabled = false;
+            return m;
+        }
+
+        void RequestExit(int minutes)
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (link == null || !connected) return;
+            int port = S.Port;
+            var prev = usage?.Home;
+            exitSending = true;   // 押したらすぐ「送っています…」にする
+            exitTicks = 0;
+            exitTimer.Start();
+            RefreshUi();
+            Task.Run(() =>
+            {
+                bool ok = Info.SetExit(port, link.Id, minutes);
+                BeginInvoke((Action)(() =>
+                {
+                    exitSending = false;
+                    if (!ok) { RefreshUi(); MessageBox.Show(this, L.T("切り替えられませんでした。少したってから、もう一度試してください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                    Log.Write("exit request: " + minutes);
+                    wantExit = minutes; wantAt = DateTime.UtcNow; wantPrevHome = prev;
+                    exitTicks = 0;
+                    RefreshUi();
+                }));
+            });
+        }
+
+        // サーバーのお知らせ係から受け取った「ゲームの動画用の ID」を覚える（次につなぐときから使う）
+        void LearnVideo(UsageInfo u)
+        {
+            if (u?.Video == null || u.Video == S.VideoUuid) return;
+            lock (S)
+            {
+                S.VideoUuid = u.Video;
+                S.Save();
+            }
+            Log.Write("video id updated");
+        }
+
+        // 100 GB 以上は小数をつけない（使用量の行が画面の幅に収まるように）
+        static string FmtSize(long b) => b >= 100_000_000_000 ? (b / 1e9).ToString("0") + " GB" : b >= 1_000_000_000 ? (b / 1e9).ToString("0.0") + " GB" : (b / 1e6).ToString("0") + " MB";
+
+        // つないでいる間：今月の使用量を読む。checkUpdate なら新しい版も確かめ、あれば裏でダウンロードしておく
+        void RefreshInfo(bool checkUpdate)
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (link == null || !connected) return;
+            int port = S.Port;
+            Task.Run(() =>
+            {
+                var u = Info.Usage(port, link.Id);
+                LearnVideo(u);
+                UpdateInfo ready = null;
+                if (checkUpdate && !updating)
+                {
+                    var latest = Info.Latest(port, link.Rk);
+                    // 「前の版に戻す」で戻した版は、自動ではダウンロードしない（ボタンからは選べる）
+                    if (Info.IsNewer(latest) && latest.Sha != S.SkipSha && Info.Download(port, latest)) ready = latest;
+                }
+                BeginInvoke((Action)(() =>
+                {
+                    if (u != null) usage = u;
+                    if (usage != null && (usage.HomeActive || usage.Queue > 0) && !exitTimer.Enabled) exitTimer.Start();
+                    if (ready != null) readyUpdate = ready;
+                    RefreshUi();
+                }));
+            });
+        }
+
+        // 「アップデート」：つないでいなくても、裏で一時的に中継を通して新しい版を確かめ、ダウンロードする（Windows の設定は変えない）
+        void CheckUpdate()
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (link == null || busy || testing || updating) return;
+            if (link.Rk == null)
+            {
+                MessageBox.Show(this, L.T("このリンクはアップデートに対応していません。友達に新しいリンクをもらってください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            updating = true;
+            RefreshUi();
+            bool wasConnected = connected;
+            int port = S.Port;
+            Task.Run(() =>
+            {
+                UpdateInfo latest = null;
+                bool downloaded = false;
+                XrayProcess temp = null;
+                try
+                {
+                    if (!wasConnected)
+                    {
+                        port = Net.AnyFreePort();
+                        temp = new XrayProcess();
+                        temp.Start(Xray.Config(link, port, Net.AnyFreePort()));
+                        // 自分の xray がそのポートで動いていることを確かめてから聞く（ほかのプログラムに ID を渡さない）
+                        if (!temp.Running || Net.PortFree(port)) throw new Exception("temporary xray not running");
+                    }
+                    latest = Info.Latest(port, link.Rk);
+                    if (Info.IsNewer(latest)) downloaded = Info.Download(port, latest);
+                }
+                catch (Exception ex) { Log.Write("update check: " + ex.Message); }
+                finally { temp?.Stop(); }
+                BeginInvoke((Action)(() =>
+                {
+                    updating = false;
+                    RefreshUi();
+                    if (latest == null)
+                        MessageBox.Show(this, L.T("新しい版を確認できませんでした。サーバーにつながるか確かめてください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    else if (!Info.IsNewer(latest))
+                        MessageBox.Show(this, L.T("最新版です") + "（" + Info.Current + "）", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    else if (!downloaded)
+                        MessageBox.Show(this, L.T("新しい版をダウンロードできませんでした。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    else if (mustUpdate != null)
+                        ApplyUpdate(latest);   // 更新しないと使えない状態なので、確認せずに入れ替える
+                    else
+                    {
+                        readyUpdate = latest;
+                        RefreshUi();
+                        var msg = L.T("今の版：") + Info.Current + "\n" + L.T("新しい版：") + latest.Version + "\n\n" +
+                                  (connected ? L.T("新しい版に更新します。いったん切断して、自動でつなぎ直します。") : L.T("新しい版に更新します。"));
+                        if (MessageBox.Show(this, msg, Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+                            ApplyUpdate(latest);
+                    }
+                }));
+            });
+        }
+
+        // 起動時：新しい版があれば、ダウンロードして入れ替え、新しい版で起動し直す（古い版のままでは使えない）。
+        // 確認そのものができないとき（サーバーにつながらない・リンクに鍵が無い）は、そのまま使えるようにする
+        void StartupUpdateCheck(bool connectAfter)
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (link == null || link.Rk == null) { if (connectAfter) Connect(); return; }
+            state = "checking";
+            RefreshUi();
+            Task.Run(() =>
+            {
+                UpdateInfo latest = null;
+                bool ready = false;
+                XrayProcess temp = null;
+                try
+                {
+                    int port = Net.AnyFreePort();
+                    temp = new XrayProcess();
+                    temp.Start(Xray.Config(link, port, Net.AnyFreePort()));
+                    // 自分の xray がそのポートで動いていることを確かめてから聞く
+                    if (temp.Running && !Net.PortFree(port))
+                    {
+                        LearnVideo(Info.Usage(port, link.Id));   // ゲームの動画用の ID を、つなぐ前に受け取っておく
+                        var l = Info.Latest(port, link.Rk);
+                        if (Info.IsNewer(l) && l.Sha != S.SkipSha)
+                        {
+                            latest = l;
+                            BeginInvoke((Action)(() => { state = "updating"; RefreshUi(); }));
+                            ready = Info.Download(port, latest);
+                        }
+                    }
+                }
+                catch (Exception ex) { Log.Write("startup update check: " + ex.Message); }
+                finally { temp?.Stop(); }
+                BeginInvoke((Action)(() =>
+                {
+                    if (latest != null && ready && Info.Ready(latest) && SwapInstalled(Info.UpdateFile, keepPrev: true))
+                    {
+                        Log.Write("updated to " + latest.Version + " at startup");
+                        S.SkipSha = null;
+                        S.Save();
+                        RestartInstalled(connectAfter);
+                        return;
+                    }
+                    if (latest != null)
+                    {
+                        // 新しい版があるのに入れられなかった：「更新」だけできる状態にする
+                        mustUpdate = latest;
+                        state = "mustupdate";
+                        ShowFromTray();
+                        RefreshUi();
+                        return;
+                    }
+                    state = "off";
+                    RefreshUi();
+                    if (connectAfter) Connect();
+                }));
+            });
+        }
+
+        // 確かめ済みの新しい版に入れ替える。今の版は RiftgateClient.prev.exe として残す（「前の版に戻す」用）
+        void ApplyUpdate(UpdateInfo u)
+        {
+            if (!Info.Ready(u)) { MessageBox.Show(this, L.T("更新に失敗しました。"), Text); readyUpdate = null; RefreshUi(); return; }
+            if (!SwapInstalled(Info.UpdateFile, keepPrev: true)) { MessageBox.Show(this, L.T("更新に失敗しました。"), Text); return; }
+            Log.Write("updated to " + u.Version);
+            S.SkipSha = null;
+            S.Save();
+            RestartInstalled();
+        }
+
+        void Rollback()
+        {
+            if (!File.Exists(Info.PrevFile) || busy) return;
+            ShowFromTray();
+            if (MessageBox.Show(this, L.T("前の版に戻します。"), Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            string badSha = null;
+            try { badSha = File.Exists(InstalledExe) ? Info.FileSha(InstalledExe) : null; } catch { }
+            if (!SwapInstalled(Info.PrevFile, keepPrev: false)) { MessageBox.Show(this, L.T("更新に失敗しました。"), Text); return; }
+            try { File.Delete(Info.PrevFile); } catch { }   // 戻したら、前の版の控えは使い終わり
+            S.SkipSha = badSha;                              // 戻した版は、自動ではもう入れない
+            S.Save();
+            Log.Write("rolled back");
+            RestartInstalled();
+        }
+
+        // 自分専用フォルダの exe を source で置き換える。動いている exe は消せないが名前は変えられるので、どかしてから置く
+        static bool SwapInstalled(string source, bool keepPrev)
+        {
+            var inst = InstalledExe;
+            var running = Application.ExecutablePath;
+            var aside = keepPrev ? Info.PrevFile : Info.BadFile;
+            var tmp = inst + ".copy";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(inst));
+                File.Copy(source, tmp, true);   // 先に写しを作る（source が prev のときに、どかすと消えるため）
+                if (File.Exists(aside)) File.Delete(aside);
+                if (File.Exists(inst)) File.Move(inst, aside);
+                else if (keepPrev) File.Copy(running, aside, true);
+                File.Move(tmp, inst);
+                if (source == Info.UpdateFile) File.Delete(source);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("swap: " + ex.Message);
+                try { if (!File.Exists(inst) && File.Exists(aside)) File.Move(aside, inst); } catch { }
+                try { File.Delete(tmp); } catch { }
+                return false;
+            }
+        }
+
+        // 入れ替えた exe を起動して、自分は終わる（つないでいたら、新しい方でつなぎ直す）
+        void RestartInstalled(bool? connectAfter = null)
+        {
+            var args = "--updated" + ((connectAfter ?? connected) ? " --connect" : "") + (startHidden && !Visible ? " --hidden" : "");
+            try { Process.Start(new ProcessStartInfo(InstalledExe, args) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(InstalledExe) }); }
+            catch (Exception ex) { Log.Write("restart: " + ex.Message); MessageBox.Show(this, L.T("更新に失敗しました。"), Text); return; }
+            exiting = true;
+            Close();
+        }
+
+        // 自分専用フォルダのコピーを、管理者として起動し直す（つないだ状態から始める）
+        void RelaunchElevated()
+        {
+            // 管理者として起動するのは、自分専用フォルダのコピーだけ（ダウンロードフォルダなど、ほかのファイルが
+            // 混ざる場所の exe を管理者で起動すると、置かれた DLL などで乗っ取られる危険があるため）
+            string exe;
+            try { exe = EnsureInstalled(); }
+            catch (Exception ex)
+            {
+                Log.Write("install: " + ex.Message);
+                notice = L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。");
+                state = "off";
+                RefreshUi();
+                return;
+            }
+            // 起動したユーザーを渡す（管理者の別アカウントで動くと、リンクや設定が見えないため、そのときは止める）
+            string sid;
+            using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) sid = id.User?.Value ?? "";
+            var args = "--connect --user " + sid + (startHidden || !Visible ? " --hidden" : "");
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(exe) });
+            }
+            catch (Exception ex)
+            {
+                // 管理者の許可を断られた
+                Log.Write("elevate: " + ex.Message);
+                notice = L.T("管理者の許可がなかったので、全部のアプリを通すモードでは接続できませんでした。");
+                state = "off";
+                ShowFromTray();
+                RefreshUi();
+                return;
+            }
+            Log.Write("relaunched as administrator");
+            exiting = true;
+            Close();
+        }
+
+        // 速さを測る：VPS までの往復、中継を通って YouTube までの往復、中継を通したダウンロードの速さ
+        void SpeedTest()
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (!connected || testing || link == null) return;
+            testing = true;
+            speedText = null;
+            RefreshUi();
+            int port = S.Port;
+            Task.Run(() =>
+            {
+                int vps = Net.TcpRtt(link.Host, link.Port, tunActive);
+                int yt = Net.RelayRtt(port);
+                double mbps = Net.DownloadMbps(port, 20_000_000, 15);
+                BeginInvoke((Action)(() =>
+                {
+                    testing = false;
+                    if (!connected) { RefreshUi(); return; }
+                    string Ms(int v) => v > 0 ? v + " ms" : v == 0 ? "<1 ms" : L.T("測れませんでした");
+                    if (yt > 0) latency = yt; // 上の「延迟」も、測った値に合わせる
+                    string speed = mbps >= 0 ? mbps.ToString("0.0") + " Mbps" : L.T("測れませんでした");
+                    lblSpeed.Text = L.T("VPS まで") + " " + Ms(vps) + "　" + L.T("YouTube まで") + " " + Ms(yt) + "\n" + L.T("下り") + " " + speed;
+                    speedText = "Riftgate " + L.T("速度テスト") + "  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "\r\n" +
+                                L.T("中継先：") + (string.IsNullOrEmpty(link.Name) ? "-" : link.Name) + "\r\n" +
+                                L.T("VPS まで") + "：" + Ms(vps) + "\r\n" +
+                                L.T("YouTube まで") + "：" + Ms(yt) + "\r\n" +
+                                L.T("下り") + "：" + speed;
+                    lnkCopy.Text = L.T("結果をコピー");
+                    Log.Write("speed test: vps " + vps + " ms, youtube " + yt + " ms, " + speed);
+                    RefreshUi();
+                }));
+            });
+        }
+
+        void Disconnect()
+        {
+            SysProxy.Restore(S.Backup, S.Port);   // このアプリが入れた設定のときだけ戻す（全局モードでは何もしない）
+            RestoreAtLogon.Clear();
+            xray.Stop();
+            connected = false;
+            tunActive = false;
+            Log.Write("disconnected");
+        }
+
+        void ShowFromTray()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        void ExitApp()
+        {
+            if (connected)
+            {
+                ShowFromTray();
+                if (MessageBox.Show(this, L.T("切断して終了しますか？"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            }
+            exiting = true;
+            Close();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!exiting && e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.TaskManagerClosing)
+            {
+                e.Cancel = true;
+                Hide();
+                if (!hintShown)
+                {
+                    hintShown = true;
+                    tray.ShowBalloonTip(5000, L.T("Riftgate"), L.T("右下のアイコンで動き続けています。終了するときはアイコンを右クリック →「終了」。"), ToolTipIcon.Info);
+                }
+                return;
+            }
+            // 終わるとき（シャットダウンを含む）は、必ず Windows のプロキシを元に戻す
+            Disconnect();
+            tray.Visible = false;
+            tray.Dispose();
+            base.OnFormClosing(e);
+        }
+
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        // 自動起動は、ダウンロードフォルダなどではなく自分専用のフォルダに置いたコピーから起動する
+        // （ほかのファイルが混ざりやすい場所から毎回起動すると、すり替えられた DLL を読み込む危険があるため）
+        public static string InstalledExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "RiftgateClient", "RiftgateClient.exe");
+
+        public static Version InstalledVersion()
+        {
+            try { return File.Exists(InstalledExe) ? System.Reflection.AssemblyName.GetAssemblyName(InstalledExe).Version : null; }
+            catch { return null; }
+        }
+
+        // 自分専用フォルダに今の exe をコピーして、そのパスを返す
+        public static string EnsureInstalled()
+        {
+            if (string.Equals(Application.ExecutablePath, InstalledExe, StringComparison.OrdinalIgnoreCase)) return InstalledExe;
+            if (InstalledVersion() is Version v && v > Info.Current) return InstalledExe;   // アップデートで入った新しい版を、古い版で上書きしない
+            Directory.CreateDirectory(Path.GetDirectoryName(InstalledExe));
+            File.Copy(Application.ExecutablePath, InstalledExe, true);
+            return InstalledExe;
+        }
+
+        // 戻り値：失敗したときの説明（成功なら null）
+        public static string SetAutoStart(bool on)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+            {
+                if (!on) { k.DeleteValue("RiftgateClient", false); return null; }
+                try
+                {
+                    k.SetValue("RiftgateClient", "\"" + EnsureInstalled() + "\" --hidden");
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("autostart: " + ex.Message);
+                    return L.T("自動起動の設定に失敗しました。") + "\n" + ex.Message;
+                }
+            }
+        }
+
+        // 自動起動が入っているなら、自分専用フォルダのコピーを今の exe と同じにしておく（更新したときのため）
+        public static void RefreshAutoStart()
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                if (k?.GetValue("RiftgateClient") == null) return;
+            if (string.Equals(Application.ExecutablePath, InstalledExe, StringComparison.OrdinalIgnoreCase)) return;
+            SetAutoStart(true);
+        }
+    }
+}

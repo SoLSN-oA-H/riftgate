@@ -1,0 +1,440 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace Riftgate
+{
+    static class Paths
+    {
+        // テスト用に保存先を変えられる（RIFTGATE_DATA）
+        public static readonly string Data =
+            Environment.GetEnvironmentVariable("RIFTGATE_DATA") is string d && d.Length > 0
+                ? d
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Riftgate");
+
+        public static string Bin => Path.Combine(Data, "bin");
+        public static string SshDir => Path.Combine(Data, "ssh");
+        public static string SettingsFile => Path.Combine(Data, "settings.json");
+        public static string LogFile => Path.Combine(Data, "app.log");
+
+        public static string InstanceKey
+        {
+            get
+            {
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Data.ToLowerInvariant()))).Replace("-", "").Substring(0, 16);
+            }
+        }
+
+        public static void Ensure()
+        {
+            MigrateOldName();
+            Directory.CreateDirectory(Data);
+            Directory.CreateDirectory(Bin);
+            Directory.CreateDirectory(SshDir);
+        }
+
+        // 前の名前（HomeRelay）の保存場所があれば、そのまま引き継ぐ（SSH の鍵・友達・設定が変わらないように）
+        static void MigrateOldName()
+        {
+            if (Environment.GetEnvironmentVariable("RIFTGATE_DATA") is string d && d.Length > 0) return;
+            var old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HomeRelay");
+            if (Directory.Exists(Data) || !Directory.Exists(old)) return;
+            try { Directory.Move(old, Data); }
+            catch (Exception ex) { try { File.AppendAllText(Path.Combine(old, "app.log"), DateTime.Now + "  名前の変更による引き継ぎに失敗: " + ex.Message + Environment.NewLine); } catch { } }
+        }
+    }
+
+    static class Json
+    {
+        static JavaScriptSerializer S() => new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        public static string Write(object o) => S().Serialize(o);
+        public static T Read<T>(string s) => S().Deserialize<T>(s);
+        public static Dictionary<string, object> Obj(string s) => S().Deserialize<Dictionary<string, object>>(s);
+    }
+
+    public class Friend
+    {
+        public string Name { get; set; }
+        public string Uuid { get; set; }
+        public long UsedBytes { get; set; }   // 今月（UTC）の通信量
+        public long TodayBytes { get; set; }  // 今日（PC の日付）の通信量
+        public string LastActive { get; set; } // 最後に通信があった時刻（ISO 8601）
+        public string HomeUntil { get; set; }  // この時刻（UTC, ISO 8601）まで家から出す。過ぎたら VPS から出す
+        public int? CapGb { get; set; }        // この友達だけの今月の上限（GB）。null なら自動（残りを均等に分ける）
+        // ゲーム（VRChat）の動画用の ID。友達のアプリは VRChat と yt-dlp からの YouTube の通信だけをこの ID で送り、
+        // 「動画を家から出す」のときはこの ID の YouTube だけを家から出す（友達のブラウザの Google アカウントと家の IP を結び付けないため）
+        public string VideoUuid { get; set; }
+        public const string VideoPrefix = "v:";   // サーバーでの動画用 ID の名前（"v:" + 友達の ID）。通信量は友達の分として数える
+        // 「ゲームの動画を家から出す」の順番待ち（同時に家から出せる人数を超えたとき）。QueuedAt は UTC の ISO 8601
+        public string QueuedAt { get; set; }
+        public int QueueMinutes { get; set; }
+        public string HomeSince { get; set; }   // 今の「家から出す」を始めた時刻（UTC）。待っている人がいるとき、長く使っている人から交代する
+    }
+
+    public class Server
+    {
+        public string InstanceId { get; set; }
+        public string Ip { get; set; }
+        public string CreatedAt { get; set; }
+        public string Region { get; set; }      // Vultr の場所の ID（nrt など）
+        public string HostKey { get; set; }     // このサーバーの SSH ホスト鍵（公開鍵。PC はこれだけを信用する）
+        public bool Manual { get; set; }        // 自分で用意したサーバー（Vultr 以外。作る・消す・IP 変更はアプリではできない）
+        public string SshUser { get; set; }     // SSH のユーザー名（null なら root）
+        public string RegionName { get; set; }  // 表示用（Tokyo (JP) など）
+        public int InfoVersion { get; set; }    // このサーバーに入れた「お知らせ係」（使用量・友達用アプリの配布）の版
+        public string ClientSha { get; set; }   // このサーバーに置いた友達用アプリの SHA-256
+    }
+
+    public class Settings
+    {
+        public string ApiKeyProtected { get; set; }   // DPAPI で暗号化した Vultr API キー
+        public string SshKeyId { get; set; }          // Vultr に登録した SSH 公開鍵の ID
+        public string RealityPrivateKey { get; set; }
+        public string RealityPublicKey { get; set; }
+        public string ShortId { get; set; }
+        public string Sni { get; set; }          // 偽装先。最初のサーバーを作るときに、場所に合わせて選ぶ
+        public string Region { get; set; }       // 次にサーバーを作る場所（Vultr の ID）
+        public string RegionName { get; set; }
+        public string BridgeUuid { get; set; }
+        public string SelfTestUuid { get; set; }      // 接続テスト（VPS から出る道）
+        public string SelfTestHomeUuid { get; set; }  // 接続テスト（家から出る道）
+        public Server Current { get; set; }
+        public List<Server> Retiring { get; set; } = new List<Server>(); // 削除待ちの古いサーバー
+        public List<Friend> Friends { get; set; } = new List<Friend>();
+        public int PlanBandwidthGb { get; set; } = 1024;                      // VPS のプランの月の通信量
+        public string UsageMonth { get; set; }                                // 通信量を数えている月（UTC, yyyy-MM）
+        public string UsageDay { get; set; }                                  // 「今日」の日付（PC の時刻, yyyy-MM-dd）
+        public bool UsageEstimated { get; set; }   // 今月の数字に、復元時の推定（Vultr の合計 ÷ 人数）が入っている
+        public bool RecoveryPending { get; set; }  // 設定が壊れたので、API キーを入れたら VPS から復元する
+        public string FirewallGroupId { get; set; } // Vultr のファイアウォール（22 番は家の IP からだけ）
+        public bool PushPending { get; set; }       // VPS への設定の反映に失敗したので、あとでやり直す
+        public List<string> ExcludedOnServer { get; set; } = new List<string>(); // 上限でサーバーから外している友達
+        public string UpdateKeyProtected { get; set; } // 友達用アプリの更新に署名する鍵（DPAPI で暗号化。この PC でしか使えない）
+        public string UpdatePublicKey { get; set; }    // その公開鍵（友達のリンクに入れる。友達のアプリはこれで署名を確かめる）
+        public int ServerConfigVersion { get; set; }   // サーバーに入れた設定の作り方の版（XrayConfig.ServerConfigVersion と違えば入れ直す）
+        // Cloudflare WARP（無料）。YouTube の通信だけをここから出す（YouTube はデータセンターの IP を拒否することがあるため）
+        public string WarpPrivateKey { get; set; }
+        public string WarpPeerPublicKey { get; set; }
+        public string WarpEndpoint { get; set; }
+        public string WarpAddress { get; set; }        // WARP の中でのこちらの IPv4（172.16.0.2 など）
+        public string WarpAddress6 { get; set; }       // WARP の中でのこちらの IPv6（YouTube は IPv6 で出す。IPv4 よりボット扱いされにくいことがあるため）
+        public string WarpV6LastTry { get; set; }      // IPv6 付きの登録に作り直すのを試した時刻
+        public List<int> WarpReserved { get; set; }   // WARP の利用者を見分ける 3 バイト
+        public string WarpLastTry { get; set; }        // 登録に失敗したとき、すぐにやり直さないための時刻
+
+        [ScriptIgnore]
+        public bool HasWarp => !string.IsNullOrEmpty(WarpPrivateKey) && !string.IsNullOrEmpty(WarpPeerPublicKey) &&
+                               !string.IsNullOrEmpty(WarpEndpoint) && !string.IsNullOrEmpty(WarpAddress) && WarpReserved?.Count == 3;
+
+        public const double SafetyRatio = 0.9;
+        public static string ThisMonth => DateTime.UtcNow.ToString("yyyy-MM");
+
+        public const int MaxCapGb = 100_000;
+
+        // 全員で使える今月の枠 = プランの枠 × 0.9
+        public long PoolBytes() => (long)(PlanBandwidthGb * 1e9 * SafetyRatio);
+        // 手で上限を決めた友達の合計
+        public long FixedBytes() => Friends.Where(f => f.CapGb.HasValue).Sum(f => (long)f.CapGb.Value * 1_000_000_000L);
+        // 自動の友達 1 人あたりの上限 = （全体の枠 − 手で決めた分）÷ 自動の人数
+        public long AutoCapBytes()
+        {
+            int auto = Friends.Count(f => !f.CapGb.HasValue);
+            return Math.Max(0, PoolBytes() - FixedBytes()) / Math.Max(1, auto);
+        }
+        public long CapBytes(Friend f) => f.CapGb.HasValue ? (long)f.CapGb.Value * 1_000_000_000L : AutoCapBytes();
+        public bool IsOver(Friend f) => f.UsedBytes >= CapBytes(f);
+
+        // 今、家から出している友達か（時間が過ぎたら VPS から出す）
+        public static DateTime? HomeUntilUtc(Friend f) =>
+            DateTime.TryParse(f.HomeUntil, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t.ToUniversalTime() : (DateTime?)null;
+        public bool IsHome(Friend f) => HomeUntilUtc(f) is DateTime t && t > DateTime.UtcNow;
+
+        // 同時に家から出せる人数（家の回線を守るため）。待っている人がいるときは、だれかの時間を短くして 10 分以内に空ける
+        public const int MaxHome = 3;
+        public const int QueueCutMinutes = 8;   // 待ち始めてからこの時間で空ける（PC の確認が 2 分ごとなので、入れるのは 10 分以内）
+        public int HomeCount() => Friends.Count(f => IsHome(f));
+        public static DateTime? QueuedUtc(Friend f) =>
+            DateTime.TryParse(f.QueuedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t.ToUniversalTime() : (DateTime?)null;
+        public List<Friend> HomeQueue() => Friends.Where(f => QueuedUtc(f) != null).OrderBy(f => QueuedUtc(f).Value).ToList();
+        public int QueuePos(Friend f) { int i = HomeQueue().IndexOf(f); return i < 0 ? 0 : i + 1; }
+        public static DateTime HomeSinceUtc(Friend f) =>
+            DateTime.TryParse(f.HomeSince, null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) ? t.ToUniversalTime() : DateTime.MinValue;
+        // 家から出し始める（もう出している人は始めた時刻を変えない）
+        public void StartHome(Friend f, int minutes)
+        {
+            if (!IsHome(f)) f.HomeSince = DateTime.UtcNow.ToString("o");
+            f.HomeUntil = DateTime.UtcNow.AddMinutes(minutes).ToString("o");
+            f.QueuedAt = null; f.QueueMinutes = 0;
+        }
+        [ScriptIgnore]
+        public bool AnyHome => Friends.Any(f => IsHome(f) && !IsOver(f));
+
+        // 設定ファイルが読めないときは、黙って作り直さない（鍵が変わると友達のリンクが全部使えなくなり、
+        // 動いている VPS も見失って料金がかかり続けるため）。予備（.bak）も読めなければ例外にする
+        public static Settings Load()
+        {
+            if (!File.Exists(Paths.SettingsFile) && !File.Exists(BackupFile)) return new Settings();
+            Exception first = null;
+            foreach (var path in new[] { Paths.SettingsFile, BackupFile })
+            {
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    var s = Json.Read<Settings>(File.ReadAllText(path, Encoding.UTF8));
+                    if (s == null) throw new Exception("中身が空です");
+                    if (s.Retiring == null) s.Retiring = new List<Server>();
+                    if (s.Friends == null) s.Friends = new List<Friend>();
+                    if (s.ExcludedOnServer == null) s.ExcludedOnServer = new List<string>();
+                    if (s.PlanBandwidthGb <= 0) s.PlanBandwidthGb = 1024;
+                    // 動画用の ID が無い友達（前の版で作った友達）には作って、すぐ保存する（起動のたびに変わらないように）
+                    bool added = false;
+                    foreach (var f in s.Friends)
+                        if (!Guid.TryParse(f.VideoUuid, out _) || f.VideoUuid == f.Uuid) { f.VideoUuid = Guid.NewGuid().ToString(); added = true; }
+                    if (added && path != BackupFile) try { s.Save(); } catch (Exception ex) { Log.Write("動画用の ID の保存に失敗: " + ex.Message); }
+                    if (path == BackupFile) Log.Write("設定ファイルが読めなかったので、予備（settings.json.bak）から読みました");
+                    return s;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("設定の読み込みに失敗（" + Path.GetFileName(path) + "）: " + ex.Message);
+                    if (first == null) first = ex;
+                }
+            }
+            throw new SettingsBrokenException(first);
+        }
+
+        static string BackupFile => Paths.SettingsFile + ".bak";
+
+        // 壊れた設定ファイルを別名にして残す（消さない）
+        public static void QuarantineBroken()
+        {
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            foreach (var path in new[] { Paths.SettingsFile, BackupFile })
+                if (File.Exists(path))
+                    File.Move(path, Path.Combine(Paths.Data, Path.GetFileName(path).Replace("settings.json", "settings.broken-" + stamp + ".json")));
+        }
+
+        // VPS に控えとして置く内容（API キーは入れない）
+        public string ToServerBackup()
+        {
+            var copy = Json.Read<Settings>(Json.Write(this));
+            copy.ApiKeyProtected = null;
+            copy.UpdateKeyProtected = null;   // 署名の鍵は VPS に置かない（VPS が乗っ取られても偽の更新を作れないように）
+            copy.RecoveryPending = false;
+            copy.PushPending = false;
+            return Json.Write(copy);
+        }
+
+        static readonly object SaveLock = new object();
+
+        public void Save()
+        {
+            lock (SaveLock) SaveCore();
+        }
+
+        void SaveCore()
+        {
+            var tmp = Paths.SettingsFile + ".tmp";
+            File.WriteAllText(tmp, Json.Write(this), new UTF8Encoding(false));
+            if (File.Exists(Paths.SettingsFile)) File.Replace(tmp, Paths.SettingsFile, BackupFile);
+            else File.Move(tmp, Paths.SettingsFile);
+        }
+
+        [ScriptIgnore]
+        public string ApiKey
+        {
+            get => Secret.Unprotect(ApiKeyProtected);
+            set => ApiKeyProtected = Secret.Protect(value);
+        }
+
+        [ScriptIgnore]
+        public bool HasApiKey => !string.IsNullOrEmpty(ApiKey);
+
+        // 初回だけ鍵や ID を作る
+        public void EnsureIdentity()
+        {
+            if (string.IsNullOrEmpty(RealityPrivateKey))
+            {
+                var kp = XrayBin.GenerateX25519();
+                RealityPrivateKey = kp.Item1;
+                RealityPublicKey = kp.Item2;
+            }
+            if (string.IsNullOrEmpty(ShortId)) ShortId = RandomHex(8);
+            if (string.IsNullOrEmpty(BridgeUuid)) BridgeUuid = Guid.NewGuid().ToString();
+            if (string.IsNullOrEmpty(SelfTestUuid)) SelfTestUuid = Guid.NewGuid().ToString();
+            if (string.IsNullOrEmpty(SelfTestHomeUuid)) SelfTestHomeUuid = Guid.NewGuid().ToString();
+        }
+
+        // 更新の署名用の鍵（ECDSA P-256）を初回だけ作る。作ったら true
+        public bool EnsureUpdateKey()
+        {
+            if (!string.IsNullOrEmpty(UpdatePublicKey) && Secret.Unprotect(UpdateKeyProtected) != null) return false;
+            using (var key = CngKey.Create(CngAlgorithm.ECDsaP256, null, new CngKeyCreationParameters { ExportPolicy = CngExportPolicies.AllowPlaintextExport }))
+            {
+                UpdateKeyProtected = Secret.Protect(Convert.ToBase64String(key.Export(CngKeyBlobFormat.EccPrivateBlob)));
+                UpdatePublicKey = UpdateSign.B64Url(key.Export(CngKeyBlobFormat.EccPublicBlob));
+            }
+            return true;
+        }
+
+        public void EnsureIdentityIds()
+        {
+            if (string.IsNullOrEmpty(SelfTestUuid)) SelfTestUuid = Guid.NewGuid().ToString();
+            if (string.IsNullOrEmpty(SelfTestHomeUuid)) SelfTestHomeUuid = Guid.NewGuid().ToString();
+        }
+
+        public static string RandomHex(int chars)
+        {
+            var b = new byte[chars / 2];
+            using (var r = RandomNumberGenerator.Create()) r.GetBytes(b);
+            return BitConverter.ToString(b).Replace("-", "").ToLowerInvariant();
+        }
+    }
+
+    // 友達に送る「暗号化リンク」（riftgate://…）。中に vless:// もサーバーの IP も見えないようにして、
+    // WeChat や QQ の自動チェックに引っかかりにくくする。鍵は友達用アプリにも入っているので、強い秘密ではない（難読化）。
+    // 形：riftgate:// + base64url( 1 | IV(16) | AES-256-CBC(deflate(リンク)) | HMAC-SHA256 の先頭 16 バイト )
+    static class LinkCrypt
+    {
+        public const string Scheme = "riftgate://";
+        internal static readonly byte[] EncKey = { 0x1F, 0x4D, 0xD7, 0xD9, 0x87, 0xB7, 0x4D, 0x87, 0xE9, 0xED, 0xFA, 0x66, 0xC7, 0xA8, 0x1D, 0xD0, 0xA3, 0x66, 0x24, 0x0C, 0x24, 0xF7, 0x90, 0xFA, 0xCC, 0x03, 0x40, 0x6F, 0x5F, 0x72, 0xB7, 0xCC };
+        internal static readonly byte[] MacKey = { 0x2D, 0x8A, 0x8B, 0x30, 0x11, 0x1F, 0x1F, 0x39, 0xFD, 0x23, 0xE9, 0x30, 0xDC, 0x63, 0x8A, 0x13, 0xD9, 0x13, 0x83, 0x2C, 0x10, 0x2A, 0x11, 0x15, 0x28, 0x4F, 0x28, 0xF0, 0xA3, 0xEB, 0x88, 0x82 };
+
+        public static string Encode(string link)
+        {
+            byte[] plain;
+            using (var ms = new MemoryStream())
+            {
+                using (var z = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionLevel.Optimal, true))
+                {
+                    var b = Encoding.UTF8.GetBytes(link);
+                    z.Write(b, 0, b.Length);
+                }
+                plain = ms.ToArray();
+            }
+            using (var aes = Aes.Create())
+            {
+                aes.Key = EncKey; aes.Mode = CipherMode.CBC; aes.Padding = PaddingMode.PKCS7;
+                aes.GenerateIV();
+                byte[] ct;
+                using (var enc = aes.CreateEncryptor()) ct = enc.TransformFinalBlock(plain, 0, plain.Length);
+                var body = new byte[1 + 16 + ct.Length];
+                body[0] = 1;
+                Buffer.BlockCopy(aes.IV, 0, body, 1, 16);
+                Buffer.BlockCopy(ct, 0, body, 17, ct.Length);
+                byte[] mac;
+                using (var h = new HMACSHA256(MacKey)) mac = h.ComputeHash(body);
+                var all = new byte[body.Length + 16];
+                Buffer.BlockCopy(body, 0, all, 0, body.Length);
+                Buffer.BlockCopy(mac, 0, all, body.Length, 16);
+                return Scheme + UpdateSign.B64Url(all);
+            }
+        }
+    }
+
+    // 友達用アプリの更新の署名。サーバーが乗っ取られても、この PC の鍵が無ければ友達のアプリは更新を受け付けない
+    static class UpdateSign
+    {
+        public static string B64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+        public static byte[] Message(string version, string sha, long size) =>
+            Encoding.UTF8.GetBytes("riftgate-client-update\n" + version + "\n" + sha + "\n" + size);
+
+        public static string Sign(Settings s, string version, string sha, long size)
+        {
+            var priv = Secret.Unprotect(s.UpdateKeyProtected) ?? throw new Exception("署名の鍵がありません");
+            using (var key = CngKey.Import(Convert.FromBase64String(priv), CngKeyBlobFormat.EccPrivateBlob))
+            using (var ec = new ECDsaCng(key) { HashAlgorithm = CngAlgorithm.Sha256 })
+                return B64Url(ec.SignData(Message(version, sha, size)));
+        }
+    }
+
+    // この exe に埋め込んだ友達用アプリ（サーバーに置いて、友達のアプリの「アップデート」で配る）
+    static class ClientPackage
+    {
+        const string Name = "Riftgate.client.exe";
+        static bool loaded;
+        static string sha, version;
+
+        public static byte[] Bytes()
+        {
+            using (var st = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(Name))
+            {
+                if (st == null) return null;
+                var b = new byte[st.Length];
+                int read = 0;
+                while (read < b.Length) read += st.Read(b, read, b.Length - read);
+                return b;
+            }
+        }
+
+        static void Load()
+        {
+            if (loaded) return;
+            loaded = true;
+            try
+            {
+                var b = Bytes();
+                if (b == null) return;
+                using (var h = SHA256.Create()) sha = BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant();
+                // 版は一時ファイルから読む（ReflectionOnlyLoad だと、大きな exe がずっとメモリに残るため）
+                var tmp = Path.Combine(Path.GetTempPath(), "riftgate-client-" + Guid.NewGuid().ToString("N") + ".exe");
+                try { File.WriteAllBytes(tmp, b); version = System.Reflection.AssemblyName.GetAssemblyName(tmp).Version.ToString(); }
+                finally { try { File.Delete(tmp); } catch { } }
+            }
+            catch (Exception ex) { Log.Write("友達用アプリの読み込みに失敗: " + ex.Message); sha = null; }
+        }
+
+        public static string Sha { get { Load(); return sha; } }
+        public static string Version { get { Load(); return version; } }
+    }
+
+    class SettingsBrokenException : Exception
+    {
+        public SettingsBrokenException(Exception inner) : base("設定ファイルが読めません", inner) { }
+    }
+
+    static class Secret
+    {
+        public static string Protect(string plain)
+        {
+            if (string.IsNullOrEmpty(plain)) return null;
+            var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), null, DataProtectionScope.CurrentUser);
+            return Convert.ToBase64String(data);
+        }
+
+        public static string Unprotect(string prot)
+        {
+            if (string.IsNullOrEmpty(prot)) return null;
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(prot), null, DataProtectionScope.CurrentUser)); }
+            catch { return null; }
+        }
+    }
+
+    static class Log
+    {
+        static readonly object Lock = new object();
+        public static event Action<string> Line;
+
+        public static void Write(string msg)
+        {
+            var line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg;
+            lock (Lock)
+            {
+                try
+                {
+                    var fi = new FileInfo(Paths.LogFile);
+                    if (fi.Exists && fi.Length > 2_000_000) File.Delete(Paths.LogFile);
+                    File.AppendAllText(Paths.LogFile, line + Environment.NewLine, Encoding.UTF8);
+                }
+                catch { }
+            }
+            Line?.Invoke(line);
+        }
+    }
+}

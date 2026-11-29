@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>Riftgate</AssemblyName>
+    <RootNamespace>Riftgate</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>Riftgate</Product>
+    <!-- 公開する exe に、作った PC のパス（ユーザー名を含む）が入らないように -->
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- xray.exe (Windows) は build.ps1 が vendor\ に用意する -->
+    <EmbeddedResource Include="..\vendor\xray\xray.exe" LogicalName="Riftgate.xray.exe" />
+    <!-- QRCoder.dll を exe に埋め込み、実行時に読み込む（exe 1 つで配るため） -->
+    <EmbeddedResource Include="$(NuGetPackageRoot)qrcoder\1.6.0\lib\net40\QRCoder.dll" LogicalName="Riftgate.lib.QRCoder.dll" />
+    <!-- 友達用アプリ（先に build.ps1 が作る）。サーバーに置いて、友達のアプリの「アップデート」から配る -->
+    <EmbeddedResource Include="..\client\bin\Release\net48\RiftgateClient.exe" LogicalName="Riftgate.client.exe" Condition="Exists('..\client\bin\Release\net48\RiftgateClient.exe')" />
+  </ItemGroup>
+
+</Project>

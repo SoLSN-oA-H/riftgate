@@ -1,0 +1,65 @@
+Riftgate Noncommercial Share-Alike License 1.0
+
+Copyright (c) 2026 SoLSN-oA-H (https://github.com/SoLSN-oA-H)
+
+1. Grant
+
+   Subject to the conditions below, you may use, copy, modify, and
+   distribute this software and works based on it ("Derivative Works"),
+   for Noncommercial Purposes only.
+
+2. Noncommercial Purposes only
+
+   "Noncommercial Purposes" means purposes not intended for, or directed
+   toward, commercial advantage or monetary compensation. In particular,
+   you may NOT:
+
+   a. sell the software or any Derivative Work;
+   b. charge any fee for access to, download of, installation of, or
+      support for the software or any Derivative Work;
+   c. include the software or any Derivative Work in any product, service,
+      or hardware that is sold, rented, or otherwise monetized, including
+      selling access to a relay or proxy built with it;
+   d. sublicense or relicense the software or any Derivative Work for
+      commercial use.
+
+   For commercial use, contact the copyright holder for a separate license.
+
+3. Share-alike and source disclosure
+
+   If you distribute the software or any Derivative Work, in source or
+   compiled form, you must:
+
+   a. license it to recipients under this same License, without adding
+      any further restrictions;
+   b. make its complete corresponding source code publicly available,
+      free of charge, and tell recipients where to obtain it;
+   c. keep this License and all copyright and attribution notices intact;
+   d. clearly mark any files you changed, with the date of the change.
+
+4. Third-party components
+
+   Third-party components bundled with or used by this software (such as
+   Xray-core, its GeoIP/GeoSite data files, and QRCoder) are licensed under
+   their own terms, listed in THIRD-PARTY-NOTICES.md. This License does not
+   apply to them.
+
+5. Your responsibility
+
+   You are responsible for complying with the laws that apply to you and to
+   anyone you let use a relay built with this software, and with the terms
+   of the services you use with it (for example, your VPS provider and your
+   internet service provider).
+
+6. Termination
+
+   If you violate this License, your rights under it end automatically.
+   They are reinstated if you fully correct the violation within 30 days
+   after receiving written notice of it from the copyright holder.
+
+7. No warranty, no liability
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED. TO THE EXTENT PERMITTED BY LAW, IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY
+   ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
