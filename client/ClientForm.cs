@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Linq;
 using System.Diagnostics;
 using System.Drawing;
 using System.Threading.Tasks;
@@ -26,11 +27,24 @@ namespace RiftgateClient
         readonly LinkLabel lnkCopy = new LinkLabel();
         string speedText;   // 最後の速度テストの結果（コピー用）
         bool testing;
-        readonly LinkLabel lnkChange = new LinkLabel(), lnkLog = new LinkLabel();
+        readonly LinkLabel lnkChange = new LinkLabel(), lnkLog = new LinkLabel(), lnkDevices = new LinkLabel();
         readonly ComboBox cboLang = new ComboBox();   // 表示の言語（日本語・中文・English・한국어）
         readonly CheckBox chkAuto = new CheckBox(), chkTun = new CheckBox(), chkGame = new CheckBox();
         readonly Timer watch = new Timer { Interval = 5000 };
         bool tunActive;   // 今のつながりが全局モードか
+        string placeActive = "CN";   // 今のつながりの国（その国のサイトは直接。"" = 全部中継）
+        bool chinaActive => placeActive == "CN";   // 今のつながりが中国の決まり（中国のサイト・QQ・WeChat などは直接）か
+        volatile string seenIpcc;   // seenIpc と同じときの、その IP の国のコード
+        // 「ゲームは直接つなぐ」は加速器（中国）のためのもの。中国の決まりのときだけ効かせる
+        bool GameDirectOn => S.GameDirect && (connected ? chinaActive : ChinaNext);
+        // 次につなぐときに中国の決まりになりそうか（ホストが中国と決めた・自動で前回が中国）
+        bool ChinaNext => S.Region == "CN" || S.Region == "cn" || (S.Region == null && S.PlaceNow == "CN");
+        string chinaCode;       // 今のつながりの国の決め手（ホストに知らせる短い名前）
+        bool regionReported;    // 今のつながりの国の判定を、ホストに知らせたか
+        bool regionStale;   // ホストが国の指定を変えたが、まだつなぎ直していない（忙しかったなど）
+        volatile string seenIpc;   // 今のつながりの決まりを決めたときに使った（またはそのあと確かめた）、サーバーの IP の判定
+        int quickLeft;   // つないだ直後、サーバーが IP で国を決めるのを待って、あと何回すぐに読み直すか
+        readonly Timer quick = new Timer { Interval = 4000 };
         readonly Label lblUsage = new Label();
         readonly LinkLabel lnkUpdate = new LinkLabel();
         // ゲームの中の動画の出口（友達が自分で変える）。wantExit：送ったお願い（-1 = なし）
@@ -99,7 +113,10 @@ namespace RiftgateClient
             lblNode.ForeColor = Color.DimGray;
             lblUsage.SetBounds(20, 132, 400, 24);
             lblUsage.ForeColor = Color.DimGray;
-            lnkChange.SetBounds(20, 156, 200, 24);
+            lnkChange.SetBounds(20, 156, 125, 24);
+            // デバイスを管理（このリンクを使っているデバイスの一覧・登録を外す）
+            lnkDevices.SetBounds(150, 156, 148, 24);
+            lnkDevices.LinkClicked += (o, e) => ManageDevices();
             lnkChange.LinkClicked += (o, e) =>
             {
                 if (busy || updating || state == "checking" || state == "updating") return;
@@ -153,7 +170,7 @@ namespace RiftgateClient
                 if (S.GameDirect == chkGame.Checked) return;
                 S.GameDirect = chkGame.Checked; S.Save();
                 // つないでいる最中でも、すぐ Windows の設定に反映する（このアプリが入れた設定のときだけ）
-                if (connected && !tunActive && SysProxy.IsOurs(S.Port)) SysProxy.Enable(S.Port, S.GameDirect);
+                if (connected && !tunActive && SysProxy.IsOurs(S.Port)) SysProxy.Enable(S.Port, GameDirectOn);
             };
 
             chkTun.SetBounds(20, 360, 400, 28);
@@ -207,15 +224,38 @@ namespace RiftgateClient
             // ログはメモ帳（Windows のもの）で開く。関連付けに任せない（管理者のときに、ほかのアプリを管理者で開かないように）
             lnkLog.LinkClicked += (o, e) =>
             {
-                try { Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"), "\"" + Paths.LogFile + "\"") { UseShellExecute = false }); }
+                // 普通の権限のときは、管理者として動いたときのログ（本人も読める）の方が新しければ、そちらを開く
+                var log = Paths.LogFile;
+                try { if (!Admin.IsElevated && File.GetLastWriteTimeUtc(Paths.SecureLogFile) > File.GetLastWriteTimeUtc(log)) log = Paths.SecureLogFile; } catch { }
+                try
+                {
+                    var psi = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"), "\"" + log + "\"") { UseShellExecute = false };
+                    if (Admin.IsElevated)
+                    {
+                        // 管理者のメモ帳には、ユーザーの環境変数（PATH など）を渡さない
+                        string sysRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                        psi.EnvironmentVariables.Clear();
+                        psi.EnvironmentVariables["SystemRoot"] = sysRoot; psi.EnvironmentVariables["windir"] = sysRoot;
+                        psi.EnvironmentVariables["PATH"] = Environment.SystemDirectory + ";" + sysRoot;
+                        psi.EnvironmentVariables["TEMP"] = psi.EnvironmentVariables["TMP"] = Paths.SecureRun;
+                    }
+                    Process.Start(psi);
+                }
                 catch { }
             };
 
-            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lnkChange, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
+            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lnkChange, lnkDevices, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
 
             // つないでいる間は 1 分ごとに使用量（とサーバーの引っ越し先）を読み、1 時間ごとに新しい版を確かめる
             infoTimer.Tick += (o, e) => { if (connected && !busy) RefreshInfo(++infoTicks % 60 == 0); };
             infoTimer.Start();
+            // 国の判定を知らせたあと（つないだ直後）：サーバーはすぐ送り元の IP で国を決めるので、4 秒後と 12 秒後に読み直して確かめる
+            quick.Tick += (o, e) =>
+            {
+                quick.Interval = 8000;
+                if (--quickLeft <= 0) quick.Stop();
+                if (connected && !busy) RefreshInfo(false);
+            };
 
             tray.Icon = Icon ?? SystemIcons.Application;
             tray.DoubleClick += (o, e) => ShowFromTray();
@@ -226,8 +266,14 @@ namespace RiftgateClient
         // 効いているように見えないよう、灰色にして一言そえる（チェックの状態はそのまま残す）
         void UpdateGameBox()
         {
+            // Visible は読むと「画面に出ているか」まで含むので、自分の値で決める。
+            // 位置は chkGame の今の位置から（画面の拡大率で、全部の位置が大きくなっているため）
+            bool show = connected ? chinaActive : ChinaNext;
+            chkGame.Visible = show;
+            chkTun.Top = show ? chkGame.Bottom : chkGame.Top;
+            chkAuto.Top = chkTun.Bottom;
             chkGame.Enabled = !S.Tun;
-            chkGame.Text = L.T(S.Tun ? "ゲームは直接つなぐ（全局モードの間は効きません）" : "ゲームは直接つなぐ（加速器を使うとき）");
+            chkGame.Text = L.T(S.Tun ? "ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）" : "ゲームは直接つなぐ（加速器を使うとき）");
         }
 
         // 言語を変えたときは、文字とフォントを全部作り直す（作り直さない文が残らないように）
@@ -240,8 +286,9 @@ namespace RiftgateClient
             lblLinkHelp.Text = L.T("友達からもらったリンクを貼り付けてください：");
             btnSaveLink.Text = L.T("保存");
             lnkChange.Text = L.T("リンクを変える");
+            lnkDevices.Text = L.T("デバイスを管理");
             chkAuto.Text = L.T("Windows の起動時に自動で接続");
-            chkTun.Text = L.T("全部のアプリを通す（Discord・ゲーム。要管理者）");
+            chkTun.Text = L.T("全部のアプリを通す（ゲーム内の動画も。要管理者）");
             UpdateGameBox();
             lnkLog.Text = L.T("ログ");
             btnSpeed.Text = L.T("速度テスト");
@@ -252,7 +299,14 @@ namespace RiftgateClient
             var menu = new ContextMenuStrip();
             menu.Items.Add(L.T("開く"), null, (o, e) => ShowFromTray());
             var back = menu.Items.Add(L.T("前の版に戻す"), null, (o, e) => Rollback());
-            menu.Opening += (o, e) => back.Visible = File.Exists(Info.PrevFile);
+            // デバイスを管理（このリンクを使っているデバイスの一覧・登録を外す）
+            var devs = menu.Items.Add(L.T("デバイスを管理…"), null, (o, e) => ManageDevices());
+            menu.Opening += (o, e) =>
+            {
+                back.Visible = !Admin.IsElevated && File.Exists(Info.PrevFile);
+                devs.Visible = VlessLink.Parse(S.Link) != null;
+                devs.Enabled = !busy && state != "checking" && state != "updating";
+            };
             menu.Items.Add(L.T("終了"), null, (o, e) => ExitApp());
             tray.ContextMenuStrip = menu;
         }
@@ -262,13 +316,15 @@ namespace RiftgateClient
             var link = VlessLink.Parse(S.Link);
             bool hasLink = link != null;
             lblLinkHelp.Visible = txtLink.Visible = btnSaveLink.Visible = !hasLink;
-            lblNode.Visible = lnkChange.Visible = hasLink;
+            lblNode.Visible = lnkChange.Visible = lnkDevices.Visible = hasLink;
+            lnkDevices.Enabled = !busy && state != "checking" && state != "updating";
             lblUsage.Visible = hasLink && usage != null;
             if (usage != null)
                 lblUsage.Text = L.T("今月の使用量：") + FmtSize(usage.Used) + " / " + FmtSize(usage.Cap) +
                                 (usage.Updated is DateTime u ? string.Format(L.T("（{0} 時点）"), u.ToString(u.Date == DateTime.Today ? "HH:mm" : "MM/dd HH:mm")) : "");   // 今日なら時刻だけ（幅に収まるように）
             // ゲームの中の動画の出口：新しいサーバー（時刻と動画用の ID を返す）のときだけ出す
-            lnkExit.Visible = hasLink && usage?.Video != null && usage.Now != null;
+            // 家の回線を使うのを許可されていなければ出さない（使っている最中・順番待ちのときは、状態と「ふつうに戻す」のために出す）
+            lnkExit.Visible = hasLink && usage?.Video != null && usage.Now != null && (usage.HomeOk || usage.HomeActive || usage.Queue > 0);
             lnkExit.Enabled = connected && !busy && !exitSending;
             if (lnkExit.Visible) lnkExit.Text = ExitText();
             lnkUpdate.Visible = hasLink;
@@ -286,8 +342,9 @@ namespace RiftgateClient
                 case "mustupdate": SetStatus(L.T("● 更新が必要です"), Color.DarkOrange, L.T("新しい版があります。更新しないと使えません。")); break;
                 case "on":
                     SetStatus(L.T("● 接続しています"), Color.SeaGreen,
-                        (tunActive ? L.T("PC の全部のアプリ（Discord など）が中継を通ります。") : L.T("ブラウザで YouTube などが見られます。")) + "\n" +
-                        (DateTime.UtcNow - movedAt < TimeSpan.FromMinutes(10) ? L.T("サーバーが新しくなったので、自動で切り替えました。") : L.T("中国のサイトは中継を通さず、そのままつながります。")));
+                        (tunActive ? L.T("PC の全部のアプリ（Discord など）が中継を通ります。") : L.T("ブラウザだけが中継を通ります（YouTube など）。")) + "\n" +
+                        (DateTime.UtcNow - movedAt < TimeSpan.FromMinutes(10) ? L.T("サーバーが新しくなったので、自動で切り替えました。") :
+                         chinaActive ? L.T("中国のサイトは中継を通さず、そのままつながります。") : L.T("ウィンドウを閉じても、右下で動き続けます。")));
                     break;
                 // 全局モードを始められなかったときは、その理由（notice）を出す
                 case "ng": SetStatus(L.T("● つながりません"), Color.Firebrick, notice ?? L.T("サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。")); break;
@@ -343,10 +400,27 @@ namespace RiftgateClient
             busy = true;
             state = "connecting";
             RefreshUi();
+            var invite = link;   // リンクの ID は招待の鍵（使用量などを聞くとき）。つなぐのは、このデバイス専用の ID
             Task.Run(() =>
             {
                 int ms = -1, port = 0;
                 bool? reach = null;   // つながらなかったとき：サーバー（443 番）まで届いたか
+                string actError = null;
+                try { link = Register(invite, out actError); } catch (Exception ex) { Log.Write("register: " + ex.Message); }
+                if (actError != null)
+                {
+                    BeginInvoke((Action)(() => { busy = false; state = "ng"; notice = actError; RefreshUi(); }));
+                    return;
+                }
+                regionStale = false;
+                seenIpc = S.LastIpc;
+                seenIpcc = S.LastIpcc;
+                string place = Place.Decide(S.Region, S.PlaceNow, seenIpc, seenIpcc, out var why);
+                bool china = place == "CN";
+                // その国の IP の範囲（この PC に置いてあれば。無ければ、つないだあとに受け取って、つなぎ直す）
+                var countryIps = CountryIps.Needed(place) ? CountryIps.Load(place) : null;
+                Log.Write("rules: " + (place == "" ? "all via relay" : place) + " (" + why + ")" + (countryIps != null ? ", " + countryIps.Count + " ranges" : ""));
+                if (S.LastPlace != place || S.LastChina != china) lock (S) { S.LastPlace = place; S.LastChina = china; S.Save(); }
                 try
                 {
                     // ポートは使う直前に空きを確かめる（ほかのプログラムが先に使っていたら、そこに通信を流さない）
@@ -366,8 +440,10 @@ namespace RiftgateClient
                         for (int level = start; level < Xray.LeakLevels.Length; level++)
                         {
                             if (level > start) System.Threading.Thread.Sleep(3000);   // 前の仮想ネットワークカードが消えるのを待つ
-                            xray.Start(Xray.TunConfig(link, port, level, S.VideoUuid, S.HomeApps, S.HomeSites));
+                            xray.Start(Xray.TunConfig(link, port, level, S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps));
                             bool ready = Net.WaitTunReady(() => xray.Running, 15000);  // 通信が TUN を通る状態になるまで待つ
+                            // 漏れ止め（WFP）の失敗は、TUN が通ったあと少し遅れて出て Xray が止まることがある。止まったら次の段階で試す
+                            if (ready) { System.Threading.Thread.Sleep(1500); ready = xray.Running; }
                             var err = xray.LastError ?? "";
                             if (ready)
                             {
@@ -380,7 +456,7 @@ namespace RiftgateClient
                     }
                     else
                     {
-                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid, S.HomeApps, S.HomeSites));
+                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps));
                         System.Threading.Thread.Sleep(800);
                     }
                     // 自分の xray が動いていて、そのポートを使っていることを確かめてから試す
@@ -393,11 +469,21 @@ namespace RiftgateClient
                     // 届かない：サーバーが無い・止まっている・IP が変わった。届く：リンクが古い・削除された・上限
                     reach = Net.TcpRtt(link.Host, link.Port, tun, 2) >= 0;
                     Log.Write("connect failed: server " + (reach == true ? "reachable" : "unreachable"));
+                    // 届くのに断られた：このデバイスが外された・台数の制限が付いたのかもしれない。登録し直して、1 回だけつなぎ直す
+                    if (reach == true && !reRegistered && (S.DeviceFor(invite.Id) != null || S.UnlimitedFor(invite.Id)))
+                    {
+                        lock (S) { S.ClearDevice(); S.SetUnlimited(null); S.Save(); }
+                        reRegistered = true;
+                        Log.Write("connect refused: registering this device again");
+                        BeginInvoke((Action)(() => { xray.Stop(); busy = false; state = "off"; Connect(); }));
+                        return;
+                    }
                 }
                 BeginInvoke((Action)(() =>
                 {
                     busy = false;
                     if (exiting) { xray.Stop(); return; }
+                    if (ms > 0) reRegistered = false;
                     if (ms > 0)
                     {
                         if (!tun)
@@ -407,12 +493,18 @@ namespace RiftgateClient
                             if (!SysProxy.IsOurs(S.Port)) S.Backup = SysProxy.Read();
                             S.Port = port;
                             S.Save();
-                            RestoreAtLogon.Set(File.Exists(InstalledExe) ? InstalledExe : Application.ExecutablePath);
-                            SysProxy.Enable(port, S.GameDirect);
+                            // 管理者のときは、ユーザーのフォルダを調べずに Program Files のコピーを書く（Windows 起動時は普通の権限で動く）
+                            RestoreAtLogon.Set(Admin.IsElevated ? Paths.SecureExe : File.Exists(InstalledExe) ? InstalledExe : Application.ExecutablePath);
+                            SysProxy.Enable(port, GameDirectOn);
                         }
                         else S.Port = port;   // 全局モードは Windows のプロキシ設定を使わない（速度テストのポートだけ覚える）
                         connected = true;
                         tunActive = tun;
+                        placeActive = place;
+                        placeIpsMissing = CountryIps.Needed(place) && countryIps == null;
+                        chinaCode = Place.Code(why);
+                        regionReported = false;
+                        UpdateGameBox();
                         latency = ms;
                         state = "on";
                         notice = null;
@@ -428,6 +520,127 @@ namespace RiftgateClient
                     RefreshUi();
                 }));
             });
+        }
+
+        bool reRegistered;   // 断られたので登録し直した（続けて何度もしない）
+        bool placeIpsMissing;   // 今のつながりの国の IP の範囲が、この PC にまだ無かった（受け取れたら、つなぎ直して使う）
+
+        // サーバーの一覧でデバイスを指す印（デバイスの ID の SHA-256 の先頭 12 文字。サーバーの handle と同じ）
+        static string DevHandle(string id)
+        {
+            using (var h = System.Security.Cryptography.SHA256.Create())
+                return string.Concat(h.ComputeHash(System.Text.Encoding.UTF8.GetBytes(id)).Select(b => b.ToString("x2"))).Substring(0, 12);
+        }
+
+        // このデバイスの登録を確かめる。まだなら、招待の鍵（リンクの ID）でサーバーに頼み、このデバイス専用の ID をもらう。
+        // 戻り値はつなぐときのリンク（デバイス専用の ID。制限なし・古いサーバーならリンクの ID のまま）。
+        // 登録できない（台数がいっぱい）ときは error に理由を入れる
+        VlessLink Register(VlessLink invite, out string error)
+        {
+            error = null;
+            var dev = S.DeviceFor(invite.Id);
+            if (dev != null) return invite.WithId(dev.Id);
+            if (S.UnlimitedFor(invite.Id)) return invite;
+            XrayProcess temp = null;
+            try
+            {
+                int port = Net.AnyFreePort();
+                temp = new XrayProcess();
+                temp.Start(Xray.Config(invite, port, Net.AnyFreePort()));
+                System.Threading.Thread.Sleep(800);
+                if (!temp.Running || Net.PortFree(port)) return invite;
+                string key;
+                lock (S) { key = S.DeviceKey(); S.Save(); }
+                var r = Info.Activate(port, invite.Id, key);
+                if (r == null) return invite;   // 古いサーバー・返事が無い：今までどおり
+                if (r.Unlimited) { lock (S) { S.SetUnlimited(invite.Id); S.Save(); } return invite; }
+                if (r.Full && r.Devices.Count > 0)
+                {
+                    // このリンクを使っているデバイスを見せ、使わなくなったデバイス（1 日使っていないもの）を選んで外してもらう
+                    var full = r;
+                    var pick = (string)Invoke((Func<string>)(() => PickDeviceToRemove(full)));
+                    if (pick != null)
+                    {
+                        var k = Info.Kick(port, invite.Id, key, pick);
+                        if (k == "ok") { Log.Write("register: removed an unused device"); r = Info.Activate(port, invite.Id, key) ?? r; }
+                        else if (k == "recent") { error = L.T("そのデバイスは 1 日以内に使われているので外せませんでした。"); return invite; }
+                    }
+                }
+                if (r.Full)
+                {
+                    error = string.Format(L.T("このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"), r.Max);
+                    Log.Write("register: full");
+                    return invite;
+                }
+                if (r.Id == null) return invite;
+                lock (S) { S.SetDevice(invite.Id, new DeviceReg { Id = r.Id, Video = r.Video, Key = key }); S.VideoUuid = r.Video; S.Save(); }
+                Log.Write("this device is registered");
+                return invite.WithId(r.Id);
+            }
+            finally { temp?.Stop(); }
+        }
+
+        // デバイスを管理：このリンクを使っているデバイスの一覧を見せ、登録を外せる（このデバイスはいつでも、ほかは 1 日使っていないものだけ）
+        void ManageDevices()
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (link == null || busy) return;
+            ShowFromTray();
+            using (var d = new DevicesDialog(S, link, () => connected ? S.Port : 0, () =>
+            {
+                lock (S) { S.ClearDevice(); S.Save(); }
+                if (connected) Disconnect();
+                state = "off";
+                RefreshUi();
+            }))
+                d.ShowDialog(this);
+            RefreshUi();
+        }
+
+        // 台数がいっぱいのとき：このリンクを使っているデバイスを見せ、外すデバイスを選んでもらう（外せるのは 1 日使っていないデバイスだけ）。選ばなければ null
+        string PickDeviceToRemove(ActResult r)
+        {
+            ShowFromTray();
+            var now = r.Now ?? DateTime.UtcNow;
+            string Ago(DateTime? t)
+            {
+                if (t == null) return L.T("まだ使っていない");
+                var d = now - t.Value;
+                if (d.TotalHours < 1) return string.Format(L.T("{0} 分前"), Math.Max(1, (int)d.TotalMinutes));
+                if (d.TotalDays < 1) return string.Format(L.T("{0} 時間前"), (int)d.TotalHours);
+                return string.Format(L.T("{0} 日前"), (int)d.TotalDays);
+            }
+            using (var f = new Form())
+            {
+                f.Text = Text;
+                f.Font = new Font(L.FontName, 10f);
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.MaximizeBox = f.MinimizeBox = false;
+                f.ShowInTaskbar = false;
+                f.StartPosition = FormStartPosition.CenterParent;
+                f.AutoScaleMode = AutoScaleMode.Dpi;
+                f.AutoScaleDimensions = new SizeF(96f, 96f);
+                f.ClientSize = new Size(460, 290);
+                var msg = new Label { Text = string.Format(L.T("このリンクは、ほかのデバイスで使われています（上限 {0} 台）。使わなくなったデバイスを選んで外すと、このデバイスで使えます。\n最後に使ってから 1 日たっていないデバイスは外せません。"), r.Max) };
+                msg.UseCompatibleTextRendering = true;
+                msg.SetBounds(14, 12, 432, 96);
+                var list = new ListBox { IntegralHeight = false };
+                list.SetBounds(14, 112, 432, 120);
+                foreach (var d in r.Devices)
+                    list.Items.Add((d.Kind == "android" ? "Android" : "Windows") + "　" + string.Format(L.T("最後に使った：{0}"), Ago(d.Seen ?? d.Added)) +
+                                   (d.Idle ? "" : "　" + L.T("（1 日以内に使っているので外せません）")));
+                var ok = new Button { Text = L.T("外してこのデバイスで使う"), DialogResult = DialogResult.OK, Enabled = false };
+                ok.SetBounds(14, 242, 260, 34);
+                var cancel = new Button { Text = L.T("キャンセル"), DialogResult = DialogResult.Cancel };
+                cancel.SetBounds(346, 242, 100, 34);
+                list.SelectedIndexChanged += (o, e) => ok.Enabled = list.SelectedIndex >= 0 && r.Devices[list.SelectedIndex].Idle;
+                var idle = r.Devices.FindIndex(d => d.Idle);
+                if (idle >= 0) list.SelectedIndex = idle;
+                f.Controls.AddRange(new Control[] { msg, list, ok, cancel });
+                f.AcceptButton = ok; f.CancelButton = cancel;
+                Theme.Use(f);
+                return f.ShowDialog(this) == DialogResult.OK && list.SelectedIndex >= 0 && r.Devices[list.SelectedIndex].Idle ? r.Devices[list.SelectedIndex].H : null;
+            }
         }
 
         string FailText(bool? reach)
@@ -480,12 +693,12 @@ namespace RiftgateClient
             foreach (var min in new[] { 30, 60, 180, 1440 })
             {
                 int mm = min;
-                m.Items.Add(string.Format(L.T("友達の家の回線を使う：{0}"), Span(TimeSpan.FromMinutes(mm))), null, (o, e) => RequestExit(mm)).Enabled = !busyExit && !used;
+                m.Items.Add(string.Format(L.T("友達の家の回線を使う：{0}"), Span(TimeSpan.FromMinutes(mm))), null, (o, e) => RequestExit(mm)).Enabled = !busyExit && !used && (usage?.HomeOk ?? true);
             }
             var back = m.Items.Add(L.T("ふつうに戻す"), null, (o, e) => RequestExit(0));
             back.Enabled = !busyExit && !used && usage != null && (usage.HomeActive || usage.Queue > 0);
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(L.T("全局モードのときだけ効きます（VRChat の中の動画・yt-dlp）")).Enabled = false;
+            m.Items.Add(L.T("「全部のアプリを通す」のときだけ効きます（VRChat の中の動画・yt-dlp）")).Enabled = false;
             return m;
         }
 
@@ -515,12 +728,23 @@ namespace RiftgateClient
         }
 
         // サーバーのお知らせ係から受け取った「ゲームの動画用の ID」を覚える（次につなぐときから使う）
-        void LearnVideo(UsageInfo u)
+        // 戻り値：ホストが「友達がいる国」を変えた（つないでいれば、つなぎ直して新しい決まりにする）
+        bool LearnVideo(UsageInfo u)
         {
-            if (u == null) return;
+            if (u == null) return false;
+            bool regionChanged = false;
             lock (S)
             {
-                if (u.Video != null && u.Video != S.VideoUuid) { S.VideoUuid = u.Video; S.Save(); Log.Write("video id updated"); }
+                if (u.Region != null && u.Region != (S.Region ?? "auto"))
+                {
+                    // 国が決まり、今の決まりと同じなら、つなぎ直さない（全部の通信が一瞬切れるため）
+                    regionChanged = u.Region == "auto" || (u.Region == "none" ? "" : u.Region) != placeActive;
+                    S.Region = u.Region == "auto" ? null : u.Region; S.Save();
+                    Log.Write("region updated: " + u.Region);
+                }
+                var link = VlessLink.Parse(S.Link);
+                bool registered = link != null && S.DeviceFor(link.Id) != null;
+                if (!registered && u.Video != null && u.Video != S.VideoUuid) { S.VideoUuid = u.Video; S.Save(); Log.Write("video id updated"); }
                 // 家から出すサイトとアプリ（ホストが変えたら、次につなぐときから使う）
                 if (u.Sites != null && u.Apps != null && !(Same(u.Sites, S.HomeSites) && Same(u.Apps, S.HomeApps)))
                 {
@@ -528,6 +752,7 @@ namespace RiftgateClient
                     Log.Write("home lists updated: " + u.Sites.Count + " sites, " + u.Apps.Count + " apps");
                 }
             }
+            return regionChanged;
         }
 
         static bool Same(System.Collections.Generic.List<string> a, System.Collections.Generic.List<string> b) => b != null && a.Count == b.Count && System.Linq.Enumerable.SequenceEqual(a, b);
@@ -541,13 +766,42 @@ namespace RiftgateClient
             var link = VlessLink.Parse(S.Link);
             if (link == null || !connected) return;
             int port = S.Port;
+            // 国の判定をまだ知らせていなければ、使用量を読むついでに知らせる（届かなければ次に読むときにもう一度）
+            var reg = S.DeviceFor(link.Id);
+            var dev = regionReported ? null : reg;
+            string place = placeActive;
+            string code = chinaCode;
+            bool needIps = CountryIps.Needed(place) && (placeIpsMissing || CountryIps.Stale(place));
+            bool ipsMissing = placeIpsMissing;
+            bool tun = tunActive;
+            string myHandle = reg == null ? null : DevHandle(reg.Id);
             Task.Run(() =>
             {
                 var u = Info.Usage(port, link.Id);
-                LearnVideo(u);
+                if (LearnVideo(u)) regionStale = true;
+                bool reported = dev != null && Info.Report(port, link.Id, dev.Key, place, code);
+                // その国の IP の範囲を受け取る（無かった・古い）。無かったのを受け取れたら、つなぎ直して使う
+                if (needIps && Info.FetchCountryIps(port, link.Id, place))
+                {
+                    Log.Write("country list updated: " + place);
+                    if (ipsMissing) { placeIpsMissing = false; regionStale = true; }
+                }
+                if (reported) regionReported = true;
+                // サーバーが送り元の IP で国を決めた：今の決まりを決めたときと違えば、決め直して、違えばつなぎ直す（次につなぐときから IP を使う）
+                var me = myHandle == null ? null : u?.Devices?.FirstOrDefault(x => x.H == myHandle);
+                string ipc = me?.Ipc, ipcc = me?.Ipcc;
+                if (ipc != null && (ipc != seenIpc || ipcc != seenIpcc))
+                {
+                    seenIpc = ipc; seenIpcc = ipcc;
+                    if (ipc != S.LastIpc || ipcc != S.LastIpcc) lock (S) { S.LastIpc = ipc; S.LastIpcc = ipcc; S.Save(); }
+                    // 全局モードの間は直接の試しができない（中継を通ってしまう）ので、IP が中国・強い印があるとき以外は今のまま（つなぎ直したときに試す）
+                    string want = Place.Decide(S.Region, place, ipc, ipcc, out var why2);
+                    Log.Write("ip country: " + ipc + (ipcc != null ? " " + ipcc : "") + " -> rules " + (want == "" ? "all via relay" : want) + " (" + why2 + ")");
+                    if (want != place) regionStale = true;
+                }
                 var moveTo = u?.MoveLink != null ? Info.Move(link, u.MoveLink, u.MoveSig) : null;
                 UpdateInfo ready = null;
-                if (checkUpdate && !updating)
+                if (checkUpdate && !updating && !Admin.IsElevated)
                 {
                     var latest = Info.Latest(port, link.Rk);
                     // 「前の版に戻す」で戻した版は、自動ではダウンロードしない（ボタンからは選べる）
@@ -565,8 +819,17 @@ namespace RiftgateClient
                         }
                     }
                     if (moveTo != null && connected && !busy && VlessLink.Parse(S.Link)?.Host == link.Host) { MoveServer(u.MoveLink); return; }
+                    if (regionStale && connected && !busy && !testing)
+                    {
+                        regionStale = false;
+                        Log.Write("region changed: reconnecting");
+                        Disconnect(); state = "off"; RefreshUi(); Connect();
+                        return;
+                    }
+                    UpdateGameBox();
                     if (usage != null && (usage.HomeActive || usage.Queue > 0) && !exitTimer.Enabled) exitTimer.Start();
                     if (ready != null) readyUpdate = ready;
+                    if (reported) { quickLeft = 2; quick.Interval = 4000; quick.Stop(); quick.Start(); }
                     RefreshUi();
                 }));
             });
@@ -591,6 +854,12 @@ namespace RiftgateClient
         {
             var link = VlessLink.Parse(S.Link);
             if (link == null || busy || testing || updating) return;
+            if (Admin.IsElevated)
+            {
+                // 管理者として動いている間は、exe を入れ替えない。普通に開き直すと、そちらで確かめて更新する
+                MessageBox.Show(this, L.T("管理者として動いている間は更新できません。いったん終了して開き直すと、新しい版を確かめます。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             if (link.Rk == null)
             {
                 MessageBox.Show(this, L.T("このリンクはアップデートに対応していません。友達に新しいリンクをもらってください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -650,7 +919,8 @@ namespace RiftgateClient
         void StartupUpdateCheck(bool connectAfter)
         {
             var link = VlessLink.Parse(S.Link);
-            if (link == null || link.Rk == null) { if (connectAfter) Connect(); return; }
+            // 管理者として動くときは更新しない（直前に普通の権限の方が確かめている。管理者のまま exe を入れ替えないため）
+            if (link == null || link.Rk == null || Admin.IsElevated) { if (connectAfter) Connect(); return; }
             state = "checking";
             RefreshUi();
             Task.Run(() =>
@@ -717,7 +987,7 @@ namespace RiftgateClient
 
         void Rollback()
         {
-            if (!File.Exists(Info.PrevFile) || busy) return;
+            if (Admin.IsElevated || !File.Exists(Info.PrevFile) || busy) return;
             ShowFromTray();
             if (MessageBox.Show(this, L.T("前の版に戻します。"), Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             string badSha = null;
@@ -733,6 +1003,7 @@ namespace RiftgateClient
         // 自分専用フォルダの exe を source で置き換える。動いている exe は消せないが名前は変えられるので、どかしてから置く
         static bool SwapInstalled(string source, bool keepPrev)
         {
+            if (Admin.IsElevated) return false;   // 管理者のときは、ユーザーのフォルダの exe を入れ替えない
             var inst = InstalledExe;
             var running = Application.ExecutablePath;
             var aside = keepPrev ? Info.PrevFile : Info.BadFile;
@@ -760,6 +1031,7 @@ namespace RiftgateClient
         // 入れ替えた exe を起動して、自分は終わる（つないでいたら、新しい方でつなぎ直す）
         void RestartInstalled(bool? connectAfter = null)
         {
+            if (Admin.IsElevated) return;   // ユーザーのフォルダの exe を、管理者のまま起動しない
             var args = "--updated" + ((connectAfter ?? connected) ? " --connect" : "") + (startHidden && !Visible ? " --hidden" : "");
             try { Process.Start(new ProcessStartInfo(InstalledExe, args) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(InstalledExe) }); }
             catch (Exception ex) { Log.Write("restart: " + ex.Message); MessageBox.Show(this, L.T("更新に失敗しました。"), Text); return; }
@@ -767,13 +1039,14 @@ namespace RiftgateClient
             Close();
         }
 
-        // 自分専用フォルダのコピーを、管理者として起動し直す（つないだ状態から始める）
+        // 管理者として起動し直す（つないだ状態から始める）
         void RelaunchElevated()
         {
-            // 管理者として起動するのは、自分専用フォルダのコピーだけ（ダウンロードフォルダなど、ほかのファイルが
-            // 混ざる場所の exe を管理者で起動すると、置かれた DLL などで乗っ取られる危険があるため）
+            // 管理者として起動するのは、Program Files のコピー（普通のユーザーには書き換えられない）。
+            // まだ無い・今の版より古いときだけ、自分専用フォルダのコピーを起動し、それが自分を Program Files に写してから起動し直す
+            // （ダウンロードフォルダなど、ほかのファイルが混ざる場所の exe は管理者で起動しない）
             string exe;
-            try { exe = EnsureInstalled(); }
+            try { exe = SecureInstall.Usable() ? Paths.SecureExe : EnsureInstalled(); }
             catch (Exception ex)
             {
                 Log.Write("install: " + ex.Message);
@@ -917,7 +1190,9 @@ namespace RiftgateClient
                 if (!on) { k.DeleteValue("RiftgateClient", false); return null; }
                 try
                 {
-                    k.SetValue("RiftgateClient", "\"" + EnsureInstalled() + "\" --hidden");
+                    // 管理者として動くときは、ユーザーのフォルダにコピーしない（あるものを使う。無ければ Program Files のコピー）
+                    var exe = !Admin.IsElevated ? EnsureInstalled() : Paths.SecureExe;
+                    k.SetValue("RiftgateClient", "\"" + exe + "\" --hidden");
                     return null;
                 }
                 catch (Exception ex)

@@ -30,6 +30,16 @@ namespace Riftgate
             System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
 
             L.Lang = Settings.PeekLang() ?? L.DefaultLang();
+            // Windows は、埋め込んだ DLL より先に exe と同じフォルダの QRCoder.dll などを探して読む。
+            // ダウンロードのフォルダなどに、だれかが同じ名前のファイルを置いていたら、それが動いてしまうので、起動しない
+            var dir = AppDomain.CurrentDomain.BaseDirectory;
+            foreach (var planted in new[] { "QRCoder.dll", "QRCoder.exe", Path.Combine("QRCoder", "QRCoder.dll"), Path.Combine("QRCoder", "QRCoder.exe") })
+            {
+                if (!File.Exists(Path.Combine(dir, planted))) continue;
+                MessageBox.Show(L.F("Riftgate.exe と同じフォルダに {0} があります。だれかが置いた危ないファイルかもしれないので、起動をやめました。Riftgate.exe を、ほかのファイルの無い自分専用のフォルダに移してから起動してください。", planted),
+                    "Riftgate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             bool created;
             using (var mutex = new Mutex(true, "Riftgate_" + Paths.InstanceKey, out created))
             {

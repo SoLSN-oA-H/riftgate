@@ -10,20 +10,24 @@ using System.Web.Script.Serialization;
 namespace Riftgate
 {
     // あなたの PC のアプリ（Riftgate.exe）の新しい版を、GitHub の Releases で確かめて、入れ替える。
-    // ダウンロードした exe は、GitHub が出している SHA-256・大きさ・中身（Riftgate のその版か）を確かめてから使う
+    // ダウンロードした exe は、GitHub が出している SHA-256・大きさ・中身（Riftgate のその版か）と、
+    // 作った人の鍵の署名（Riftgate.exe.sig）を確かめてから使う。GitHub のアカウントが乗っ取られても、偽の版は入らない
     static class AppUpdate
     {
-        // フォークして配るときは、ここを自分のリポジトリにする
+        // フォークして配るときは、ここを自分のリポジトリと、自分の署名の鍵（公開鍵）にする
         public const string Repo = "SoLSN-oA-H/riftgate";
+        // リリースの署名を確かめる公開鍵（ECDSA P-256。秘密鍵は作った人の PC だけにある）
+        const string ReleaseKey = "RUNTMSAAAADRLN703iqz00l32-cC_pmUo6NE1b413DW9ec9kefPRuVY7Lf7TUrv884MlTrkN7-1Fa-BgUqfAu3jqRdNPY_5J";
 
         public class Release
         {
             public Version Version; public string Tag; public string Url;
             public string AssetUrl, AssetSha; public long AssetSize;   // Riftgate.exe（無い・形がおかしいときは null）
+            public string SigUrl;                                     // Riftgate.exe.sig（作った人の鍵の署名）
         }
 
         const long MaxSize = 300_000_000;
-        static string exePath;   // 試すときだけ、別の場所の exe を指す
+        static string exePath = null;   // 試すときだけ、別の場所の exe を指す（ふつうは null）
         public static string ExePath => exePath ?? System.Windows.Forms.Application.ExecutablePath;
         public static string NewPath => Path.Combine(Path.GetDirectoryName(ExePath), "Riftgate.new.exe");
         public static string OldPath => Path.Combine(Path.GetDirectoryName(ExePath), "Riftgate.old.exe");
@@ -73,8 +77,14 @@ namespace Riftgate
             if (!(o.TryGetValue("assets", out var x) && x is ArrayList assets)) return r;
             foreach (var item in assets)
             {
-                if (!(item is Dictionary<string, object> a) || !(a.TryGetValue("name", out var n) && n as string == "Riftgate.exe")) continue;
+                if (!(item is Dictionary<string, object> a) || !a.TryGetValue("name", out var n)) continue;
                 var dl = a.TryGetValue("browser_download_url", out var u) ? u as string : null;
+                if (n as string == "Riftgate.exe.sig")
+                {
+                    if (dl != null && dl.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) r.SigUrl = dl;
+                    continue;
+                }
+                if (n as string != "Riftgate.exe") continue;
                 var digest = a.TryGetValue("digest", out var d) ? d as string : null;
                 long size = a.TryGetValue("size", out var s) && s != null && long.TryParse(s.ToString(), out var sz) ? sz : 0;
                 if (dl == null || !dl.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) continue;
@@ -88,6 +98,7 @@ namespace Riftgate
         public static void Download(Release r, Action<string> progress)
         {
             if (r?.AssetUrl == null) throw new Exception(L.T("このリリースには、確かめられる Riftgate.exe がありません。"));
+            if (r.SigUrl == null) throw new Exception(L.T("このリリースには署名がありません。偽物かもしれないので入れません。"));
             var tmp = NewPath + ".part";
             try
             {
@@ -116,6 +127,8 @@ namespace Riftgate
                 using (var f = File.OpenRead(tmp))
                     sha = BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
                 if (sha != r.AssetSha) throw new Exception(L.T("ダウンロードしたファイルの SHA-256 が、GitHub の値と合いません。"));
+                if (!SignatureOk(r.Version, sha, r.AssetSize, DownloadSig(r.SigUrl)))
+                    throw new Exception(L.T("署名が正しくありません。偽物かもしれないので入れません。"));
                 // 中身が Riftgate のその版か（名前と版を、読み込まずに確かめる）
                 var name = System.Reflection.AssemblyName.GetAssemblyName(tmp);
                 var v = name.Version;
@@ -125,6 +138,43 @@ namespace Riftgate
                 File.Move(tmp, NewPath);
             }
             finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+        }
+
+        // 署名（Riftgate.exe.sig）を読む。小さい文字だけ（大きすぎる・形がおかしいものは null）
+        static string DownloadSig(string url)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "Riftgate";
+            req.Timeout = 15000;
+            req.ReadWriteTimeout = 15000;
+            using (var res = (HttpWebResponse)req.GetResponse())
+            using (var rd = new StreamReader(res.GetResponseStream(), Encoding.ASCII))
+            {
+                var buf = new char[512];
+                int n = rd.ReadBlock(buf, 0, buf.Length);
+                var sig = new string(buf, 0, n).Trim();
+                return Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$") ? sig : null;
+            }
+        }
+
+        // 作った人の鍵で、この版・SHA-256・大きさに署名してあるか（devtools の sign.ps1 と同じ文）
+        internal static bool SignatureOk(Version v, string sha, long size, string sig)
+        {
+            if (sig == null) return false;
+            try
+            {
+                var msg = Encoding.UTF8.GetBytes("riftgate-host-update\n" + v.ToString(3) + "\n" + sha + "\n" + size);
+                using (var key = System.Security.Cryptography.CngKey.Import(FromB64Url(ReleaseKey), System.Security.Cryptography.CngKeyBlobFormat.EccPublicBlob))
+                using (var ec = new System.Security.Cryptography.ECDsaCng(key) { HashAlgorithm = System.Security.Cryptography.CngAlgorithm.Sha256 })
+                    return ec.VerifyData(msg, FromB64Url(sig));
+            }
+            catch { return false; }
+        }
+
+        static byte[] FromB64Url(string s)
+        {
+            s = s.Replace('-', '+').Replace('_', '/');
+            return Convert.FromBase64String(s + new string('=', (4 - s.Length % 4) % 4));
         }
 
         // 置いておいた新しい版と入れ替える（動いている exe は名前を変えられる）。失敗したら元に戻して例外

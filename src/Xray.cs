@@ -253,6 +253,12 @@ namespace Riftgate
                 // ゲームの動画用の ID（通信量は友達の分として数える）
                 if (Guid.TryParse(f.VideoUuid, out _) && f.VideoUuid != f.Uuid)
                     clients.Add(D("id", f.VideoUuid, "flow", "xtls-rprx-vision", "email", Friend.VideoPrefix + f.Uuid));
+                // 登録したデバイスごとの ID（通信量は友達の分として数える）
+                foreach (var d in Settings.DevicesOf(f))
+                {
+                    clients.Add(D("id", d.Id, "flow", "xtls-rprx-vision", "email", d.Email(f.Uuid)));
+                    clients.Add(D("id", d.Video, "flow", "xtls-rprx-vision", "email", d.VideoEmail(f.Uuid)));
+                }
             }
 
             return Json.Write(D(
@@ -260,7 +266,7 @@ namespace Riftgate
                 // 友達ごとの通信量を数える（VPS の中だけで読める）
                 "stats", D(),
                 "api", D("tag", "api", "listen", "127.0.0.1:" + ApiPort, "services", new[] { "StatsService" }),
-                "policy", D("levels", D("0", D("statsUserUplink", true, "statsUserDownlink", true)),
+                "policy", D("levels", D("0", D("statsUserUplink", true, "statsUserDownlink", true, "statsUserOnline", true)),   // Online：今つないでいる送り元の IP（国を決めるため）
                             // 出口（VPS／家）ごとの通信量も数える（どちらから出たか確かめるため）
                             "system", D("statsOutboundUplink", true, "statsOutboundDownlink", true)),
                 "inbounds", new[] { D(
@@ -270,7 +276,7 @@ namespace Riftgate
                     // BitTorrent を見分けるため（宛先は変えない）
                     "sniffing", D("enabled", true, "destOverride", new[] { "http", "tls", "quic" }, "routeOnly", true)) },
                 "outbounds", ServerOutbounds(s, target),
-                "routing", D("rules", ServerRules(s, target?.Ip))));
+                "routing", D("rules", ServerRules(s, target?.Ip, target != null && target.InfoVersion >= CloudInit.DevicesInfoVersion))));
         }
 
         static List<object> ServerOutbounds(Settings s, Server target)
@@ -337,21 +343,32 @@ namespace Riftgate
         // 出口の決まり：危ない通信は止める → 家から出す友達は家へ → ほかは VPS から
         public const string InfoHost = "info.riftgate";
         // サーバー用の設定の作り方の版。上げると、PC は次の読み取りのときにサーバーの設定を入れ直す
-        public const int ServerConfigVersion = 6;   // 2：家から出すのは Web だけ、ほかは VPS から。3：家から出すのは YouTube だけ。4：YouTube は WARP から。5：家から出すのはゲームの動画用の ID だけ。6：WARP の入口を IPv4 に（IPv6 の無い VPS で止まらないように）
+        public const int ServerConfigVersion = 9;   // 9：今つないでいる送り元の IP を数える（statsUserOnline）。8：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える。7：上限のある友達の招待の鍵は、お知らせ係にしか届かない。 2：家から出すのは Web だけ、ほかは VPS から。3：家から出すのは YouTube だけ。4：YouTube は WARP から。5：家から出すのはゲームの動画用の ID だけ。6：WARP の入口を IPv4 に（IPv6 の無い VPS で止まらないように）
 
         // 「家から出す」で家から出す宛先（YouTube と、その動画・画像・API）
         static readonly string[] HomeDomains = { "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com", "ggpht.com", "youtubei.googleapis.com", "youtube.googleapis.com" };
 
-        static List<object> ServerRules(Settings s, string selfIp)
+        static List<object> ServerRules(Settings s, string selfIp, bool devices)
         {
             var rules = new List<object>
             {
                 // 友達のアプリが使用量と新しい版を読みに来る（家から出している友達も、ここだけはサーバーで答える）
                 D("inboundTag", new[] { "in" }, "domain", new[] { "full:" + InfoHost }, "outboundTag", "info"),
+            };
+            // 上限のある友達の招待の鍵（リンクの ID）は、お知らせ係（登録・使用量・更新）にしか届かないようにする。
+            // 1.3.0 から追加した友達ははじめから（リンクを回されても台数より多くは使えない）。前からいる友達は、デバイスを 1 台登録してから
+            // （今つないでいる古いアプリを切らないため。古いアプリは起動したときに自動で新しい版になり、登録する）。
+            // サーバーの通信量係（usage.py）も同じ決まりを作る（新しく登録されたデバイスは、PC より先にサーバーが入れるため）
+            var invites = s.Friends.Where(Settings.InviteBlocked)
+                                   .SelectMany(f => new[] { f.Uuid, Friend.VideoPrefix + f.Uuid }).OrderBy(u => u, StringComparer.Ordinal).ToList();
+            // 登録の受付（お知らせ係 12 以降）が入っていないサーバーでは止めない（止めると、だれも登録できず、つなげなくなる）
+            if (devices && invites.Count > 0) rules.Add(D("ruleTag", "invite-block", "inboundTag", new[] { "in" }, "user", invites, "outboundTag", "block"));
+            rules.AddRange(new object[]
+            {
                 D("inboundTag", new[] { "in" }, "protocol", new[] { "bittorrent" }, "outboundTag", "block"),
                 D("inboundTag", new[] { "in" }, "port", "25,465,587,2525", "outboundTag", "block"),   // メール送信（スパム対策）
                 D("inboundTag", new[] { "in" }, "ip", PrivateNets, "outboundTag", "block"),
-            };
+            });
             // VPS 自身の IP（外からは閉じているサービスに、中から回り込まれないように）
             if (Ssh.ValidIp(selfIp))
                 rules.Add(D("inboundTag", new[] { "in" }, "ip", new[] { selfIp + "/32" }, "outboundTag", "block"));
@@ -361,13 +378,18 @@ namespace Riftgate
             // ・友達のブラウザ（Google にログインしていることがある）の YouTube は家から出さない（友達のアカウントと家の IP を結び付けない）
             // ・ログインやアカウントを使う通信（VRChat など）も家の IP に出さない
             // ・家の回線に流れる量も、ゲームの動画の分だけにする
-            home.AddRange(s.Friends.Where(f => s.IsHome(f) && !s.IsOver(f)).Select(f => Friend.VideoPrefix + f.Uuid));
+            foreach (var f in s.Friends.Where(f => s.IsHome(f) && !s.IsOver(f)))
+            {
+                home.Add(Friend.VideoPrefix + f.Uuid);
+                home.AddRange(Settings.DevicesOf(f).Select(d => d.VideoEmail(f.Uuid)));   // 登録したデバイスの動画用 ID も
+            }
             var yt = HomeDomains.Select(d => "domain:" + d).ToArray();
             var sites = s.HomeSiteList.Select(d => "domain:" + d).ToArray();   // 家へ回すサイト（あなたが決めたもの。最初は YouTube）
+            // 家から出すのは TCP だけ（UDP は 1 つの通信の中で宛先を変えられ、家の回線を YouTube 以外に使われうるため。YouTube は TCP に切り替わる）
             rules.Add(D("inboundTag", new[] { "in" }, "user", home, "domain", sites, "network", "tcp", "port", "80,443", "outboundTag", ReverseTag));
-            rules.Add(D("inboundTag", new[] { "in" }, "user", home, "domain", sites, "network", "udp", "port", "443", "outboundTag", ReverseTag));
             // ほかの友達の YouTube は Cloudflare WARP から出す（データセンターの IP で拒否されないように。PC がオフでも効く）
-            if (s.HasWarp) rules.Add(D("inboundTag", new[] { "in" }, "domain", yt, "outboundTag", WarpTag));
+            // サイト名だけ YouTube に見せかけたほかの通信（BitTorrent など）を WARP に流させないよう、Web のポートだけ
+            if (s.HasWarp) rules.Add(D("inboundTag", new[] { "in" }, "domain", yt, "port", "80,443", "outboundTag", WarpTag));
             rules.Add(D("inboundTag", new[] { "in" }, "outboundTag", "direct"));
             return rules;
         }
@@ -389,8 +411,7 @@ namespace Riftgate
                   {
                       D("action", "block", "ip", deny),
                       // 家から出すのは Web だけ（BitTorrent などで家の回線に警告が来ないように）
-                      D("action", "allow", "network", "tcp", "port", "80,443"),
-                      D("action", "allow", "network", "udp", "port", "443"),
+                      D("action", "allow", "network", "tcp", "port", "80,443"),   // TCP だけ（UDP は家から出さない）
                       D("action", "block"),
                   }),
                   "streamSettings", D("sockopt", D("domainStrategy", "UseIPv4"))),
@@ -404,10 +425,18 @@ namespace Riftgate
                                   "encryption", "none", "reverse", D("tag", HomeInTag)),
                     "streamSettings", RealityClient(s)));
             }
+            // 家から出すのは、家から出すサイト（最初は YouTube）を宛先にした通信だけ。
+            // VPS はサイト名（TLS の SNI など）を見て家へ回すが、宛先そのものは変えない。サイト名だけ YouTube に見せかけて、
+            // ほかの宛先（自分のサーバーなど）へ家の回線で出ようとする通信は、ここで止める（宛先がサイトの名前でないもの・IP も止める）
+            var sites = s.HomeSiteList.Select(d => "domain:" + d).ToArray();
             return Json.Write(D(
                 "log", D("loglevel", "error", "access", "none"),
                 "outbounds", outbounds,
-                "routing", D("rules", new[] { D("inboundTag", new[] { HomeInTag }, "outboundTag", "direct") })));
+                "routing", D("domainStrategy", "AsIs", "rules", new object[]
+                {
+                    D("inboundTag", new[] { HomeInTag }, "domain", sites, "outboundTag", "direct"),
+                    D("inboundTag", new[] { HomeInTag }, "outboundTag", "block"),
+                })));
         }
 
         // 接続テスト用：自分の PC の中に HTTP プロキシを立て、VPS → 家 → ネット の順に通るか確かめる

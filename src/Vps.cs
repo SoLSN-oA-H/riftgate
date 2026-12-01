@@ -288,21 +288,36 @@ namespace Riftgate
         // 「お知らせ係」：友達のアプリに、その人の今月の使用量と、新しい友達用アプリを渡す。
         // サーバーの中（127.0.0.1）でだけ待ち受け、外からは直接つながらない。友達は中継を通して、
         // info.riftgate という名前で届く（Xray がここへ回す）。使用量は自分の ID（UUID）を知っている人にしか見えない
-        public const int InfoVersion = 11;   // 11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
+        public const int DevicesInfoVersion = 12;   // デバイスの登録を受け付けるお知らせ係の版（これより前のサーバーには、招待の鍵の制限を入れない）
+        public const int InfoVersion = 25;   // 25：安全のための見直し（設定が変わる頼みは 1 時間に 6 回まで・再起動の前に通信量を控えに足す・再起動は 5 秒に 1 回まで・知らせは 1 分に 20 回まで・遅い接続を切る・geo.txt を安全に開く・広すぎる範囲を捨てる・Xray の管理用の窓口を守る）。24：国の判定の知らせですぐ動く係（where）を 2 秒に 1 回までにする（連打で重くならないように）。23：友達がいる国を国のコードで（place：auto / none / JP など。その国のサイトは中継を通さない）。国ごとの IP の範囲を配る（/cc/JP）。22：友達のアプリが国の判定を知らせたら、すぐ送り元の IP で国を決める（where。1 分待たない）。21：送り元の IP の国名（ipcc：JP など。表示だけ）。IP の登録機関の公開一覧から geo.py が 7 日ごとに作る。20：デバイスの送り元の IP で中国かを決め（ipc。IP は保存しない）、友達のアプリとホストに渡す。中国の IP の範囲（cn-ip.txt）は PC が置く。19：友達ごとの国（clients[].region）と、友達が自分で家から出すのを許可するか（home_ok。許可していなければ頼みを受けない）。18：友達のアプリが、そのデバイスの国の判定を知らせる（report）。デバイスごとの今月の通信量と速さも数える。17：使用量の返事に、友達がいる国（region：auto / cn / other。中国のときだけ中国のサイトなどを直接つなぐ）。16：使用量の返事に、このリンクのデバイスの一覧（友達のアプリの「デバイスを管理」）。15：台数がいっぱいのとき、新しいデバイスから、1 日使っていないデバイスを外せる（kick）。14：友達が自分のデバイスの登録を外せる（deactivate）。13：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える（strict）。12：デバイスの登録（1 つのリンクで使えるデバイスの数）。11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
         public const string InfoDir = "/var/lib/riftgate-info";
         public const int InfoPort = 10086;
         public const string InfoUser = "riftgate-info";   // お知らせ係だけのユーザー（Xray の設定や鍵は読めない）
 
         public const string InfoScript =
-@"import http.client, json, os, re, shutil, socketserver, threading, time
+@"import http.client, json, os, re, shutil, socket, socketserver, threading, time
 from http.server import HTTPServer, BaseHTTPRequestHandler
 http.client._MAXHEADERS = 20
 http.client._MAXLINE = 4096
 D = '/var/lib/riftgate-info'
-SLOTS = threading.BoundedSemaphore(16)
+SLOTS = threading.BoundedSemaphore(48)
+# 国の判定の知らせは、1 人の友達につき 1 分に 20 回まで（連打で、すぐ動く係を休みなく動かせないように）
+REPS = {}
+REPS_LOCK = threading.Lock()
+def rep_ok(inv):
+    now = time.time()
+    with REPS_LOCK:
+        for k in [k for k, v in REPS.items() if now - v[0] > 60]:
+            del REPS[k]
+        v = REPS.get(inv)
+        if v is None:
+            REPS[inv] = [now, 1]
+            return True
+        v[1] += 1
+        return v[1] <= 20
 class S(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
-    request_queue_size = 16
+    request_queue_size = 48
     def process_request(self, request, client_address):
         if not SLOTS.acquire(blocking=False):
             self.shutdown_request(request)
@@ -320,6 +335,18 @@ class S(socketserver.ThreadingMixIn, HTTPServer):
 U = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
 # 友達が自分で出口を変える（0 = ふつうに戻す）。ここではお願いを置くだけで、変えるのは PC（PC が動いていないと家からは出られないため）
 X = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/exit/(0|30|60|180|1440)$')
+# デバイスの登録（友達のアプリが初めてつないだとき）：頼む（POST）と、返事を読む（GET）。決めるのは root の通信量係（usage.py activate）
+AP = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/activate/(win|android)/([0-9a-f]{16})$')
+AG = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/activate/([0-9a-f]{16})$')
+# 友達が自分のデバイスの登録を外す（ライセンスの「この PC の認証を外す」と同じ）。そのデバイスだけが持つ鍵で頼むので、ほかの人は外せない。返事は AG で読む
+DP = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/deactivate/([0-9a-f]{16})$')
+# 台数がいっぱいの新しいデバイスが、使っていないデバイス（最後に使ってから 1 日たったもの）を外す。外すデバイスは一覧の印（h）で選ぶ。返事は AG で読む
+KP = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/kick/([0-9a-f]{16})/([0-9a-f]{12})$')
+# 友達のアプリが、このデバイスで決めた国（中国 / 中国以外）とその決め手を知らせる（ホストの「デバイス」一覧に出すだけ）。
+# そのデバイスだけが持つ鍵で知らせるので、ほかの人はほかのデバイスの分を書けない。読むのは root の通信量係
+RP = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/report/([0-9a-f]{16})/(cn|other|none|[A-Z]{2})/(host|tz|region|lang|net|sim|keep|probe|ip)$')
+# 国ごとの IP の範囲（友達のアプリが、その国のサイトを中継に通さないのに使う。root の通信量係が geo.txt から作って置く）
+CC = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/cc/([A-Z]{2})$')
 def known(u):
     try:
         with open(D + '/usage.json') as f:
@@ -345,6 +372,24 @@ class H(BaseHTTPRequestHandler):
     timeout = 15
     def log_message(self, *a):
         pass
+    # 頼みの頭（1 行目と見出し）は 10 秒以内に届かなければ切る（少しずつ送って、つなぐ枠を占め続けられないように）
+    def handle(self):
+        self._t = threading.Timer(10, self._cut)
+        self._t.daemon = True
+        self._t.start()
+        try:
+            super().handle()
+        finally:
+            self._t.cancel()
+    def _cut(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+    def parse_request(self):
+        ok = super().parse_request()
+        self._t.cancel()
+        return ok
     def head(self, code, ctype, size):
         self.send_response(code)
         self.send_header('Content-Type', ctype)
@@ -366,6 +411,29 @@ class H(BaseHTTPRequestHandler):
             if mv:
                 e['move'] = mv
             return self.small(200, json.dumps(e).encode())
+        m = AG.match(p)
+        if m:
+            # まだ決めていない頼みがあれば「まだ」（前の返事が残っていても、それを読ませない）
+            if os.path.lexists(D + '/act-req/' + m.group(1) + '.' + m.group(2)):
+                return self.small(404, b'{}')
+            try:
+                with open(D + '/act/' + m.group(1) + '.' + m.group(2) + '.json') as f:
+                    body = f.read(4096).encode()
+            except OSError:
+                return self.small(404, b'{}')   # まだ決まっていない
+            return self.small(200, body)
+        m = CC.match(p)
+        if m:
+            if known(m.group(1)) is None:
+                return self.small(404, b'{}')
+            try:
+                fh = open(D + '/cc/' + m.group(2) + '.txt', 'rb')
+            except OSError:
+                return self.small(404, b'{}')
+            with fh:
+                self.head(200, 'text/plain', os.fstat(fh.fileno()).st_size)
+                shutil.copyfileobj(fh, self.wfile, 65536)
+            return
         if p in FILES:
             name, ctype = FILES[p]
             try:
@@ -379,9 +447,64 @@ class H(BaseHTTPRequestHandler):
         self.small(404, b'{}')
     def do_POST(self):
         self.close_connection = True   # 本文は読まない
-        m = X.match(self.path.split('?', 1)[0])
-        if not m or known(m.group(1)) is None:
+        p = self.path.split('?', 1)[0]
+        a = AP.match(p)
+        dm = None if a else DP.match(p)
+        km = None if a or dm else KP.match(p)
+        if a or dm or km:
+            hh = ''
+            if a:
+                inv, kind, key = a.group(1), a.group(2), a.group(3)
+            elif dm:
+                inv, kind, key = dm.group(1), 'remove', dm.group(2)
+            else:
+                inv, kind, key, hh = km.group(1), 'kick', km.group(2), km.group(3)
+            if known(inv) is None:
+                return self.small(404, b'{}')
+            try:
+                # 頼みすぎ（決める側が追いつくまで待ってもらう）。返事は 1 日残るので、返事が多すぎるときも受けない（ファイルで埋まらないように）。
+                # 1 人の友達が連打しても、ほかの友達の登録を止められないよう、1 人あたりの数も決める
+                # （前に返事をもらったデバイスの聞き直しは、同じファイルを書き直すだけなので数えない）
+                q = os.listdir(D + '/act-req')
+                done = os.listdir(D + '/act')
+                me = inv + '.'
+                again = me + key + '.json' in done
+                if len(q) > 50 or len(done) > 5000 or sum(n.startswith(me) for n in q) >= 3 \
+                        or (not again and sum(n.startswith(me) for n in done) >= 20):
+                    return self.small(503, b'{}')
+                tmp = D + '/act-req/' + inv + '.' + key + '.tmp'
+                with open(tmp, 'w') as f:
+                    json.dump({'k': kind, 'h': hh, 't': int(time.time())}, f)
+                os.replace(tmp, D + '/act-req/' + inv + '.' + key)
+            except Exception:
+                return self.small(500, b'{}')
+            return self.small(202, b'{}')
+        r = RP.match(p)
+        if r:
+            inv, key = r.group(1), r.group(2)
+            if known(inv) is None:
+                return self.small(404, b'{}')
+            if not rep_ok(inv):
+                return self.small(503, b'{}')
+            try:
+                # 多すぎるときは受けない（通信量係が 1 分ごとに読んで消す）。1 人の友達の分は、デバイスの数の上限（10）より少し多くまで
+                q = os.listdir(D + '/rep')
+                name = inv + '.' + key
+                if len(q) > 200 or (name not in q and sum(n.startswith(inv + '.') for n in q) >= 12):
+                    return self.small(503, b'{}')
+                tmp = D + '/rep/' + name + '.tmp'
+                with open(tmp, 'w') as f:
+                    json.dump({'r': r.group(3), 'w': r.group(4), 't': int(time.time())}, f)
+                os.replace(tmp, D + '/rep/' + name)
+            except Exception:
+                return self.small(500, b'{}')
+            return self.small(202, b'{}')
+        m = X.match(p)
+        e = known(m.group(1)) if m else None
+        if e is None:
             return self.small(404, b'{}')
+        if m.group(2) != '0' and e.get('home_ok') is False:   # 家から出すのを許可されていない（ふつうに戻す頼みは受ける）
+            return self.small(403, b'{}')
         u = m.group(1)
         try:
             tmp = D + '/req/' + u + '.tmp'
@@ -400,15 +523,143 @@ S(('127.0.0.1', 10086), H).serve_forever()
         //  ・月が替わったら（UTC）数字を 0 に戻し、外していた友達を戻す
         //  ・友達のアプリに見せる使用量の表（usage.json）を作る
         public const string UsageScript =
-@"import datetime, fcntl, json, os, re, shutil, stat, subprocess, sys
+@"import datetime, fcntl, hashlib, json, os, re, shutil, stat, subprocess, sys, uuid
 os.umask(0o077)
-D = '/usr/local/etc/riftgate'
+R = os.environ.get('RIFTGATE_TEST_ROOT', '')   # 手元で試すときだけ（ふつうは空）
+D = R + '/usr/local/etc/riftgate'
 C = D + '/config.json'
 L = D + '/limits.json'
 ST = D + '/usage-state.json'
-I = '/var/lib/riftgate-info'
-XRAY = '/opt/riftgate/xray'
+DV = D + '/devices.json'   # 友達ごとの登録したデバイス（サーバーが決める。PC は控えを持つ）
+REG = D + '/registered.json'   # 一度でもデバイスを登録した友達（全部外しても、招待の鍵だけでは出られないままにする）
+I = R + '/var/lib/riftgate-info'
+XRAY = os.environ.get('RIFTGATE_TEST_XRAY', '/opt/riftgate/xray')
 UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+UTAIL = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
+KEY = re.compile(r'^[0-9a-f]{16}$')
+KINDS = ('win', 'android')
+WHY = ('host', 'tz', 'region', 'lang', 'net', 'sim', 'keep', 'probe', 'ip')   # 国の決め手（ホストの指定・時間帯・地域の設定・言語・携帯の電波・SIM・前回のまま・接続の試し・IP）
+CNL = D + '/cn-ip.txt'   # 中国の IP の範囲（PC が Xray の geoip.dat から作って置く）
+PLACE = re.compile(r'^(auto|none|[A-Z]{2})$')   # 友達がいる国の設定（自動・全部中継・国のコード）
+RVAL = re.compile(r'^(cn|other|none|[A-Z]{2})$')   # デバイスが知らせた判定（cn / other は前の版のアプリ）
+GEO = R + '/var/lib/riftgate-geo/geo.txt'   # IP の国の一覧（geo.py が IP の登録機関の公開一覧から作る。国名の表示と、友達の国の IP の範囲（直接つなぐ所）に使う）
+CCODE = re.compile(r'^[A-Z]{2}$')
+
+def geo_open():  # geo.txt を開く。geo.txt は IP の国の係（root ではない）が書くので、リンク・特殊なファイル・大きすぎるものは開かない
+    try:
+        fd = os.open(GEO, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    f = os.fdopen(fd)
+    s = os.fstat(fd)
+    if not stat.S_ISREG(s.st_mode) or s.st_size > 64 << 20:
+        f.close()
+        return None
+    return f
+
+def load_geo():  # IP の国の一覧を、版（4 / 6）ごとの（始めの並び, 終わりの並び, 国の並び）にする。無ければ None
+    r = {4: ([], [], []), 6: ([], [], [])}
+    f = geo_open()
+    if f is None:
+        return None
+    try:
+        with f:
+            for line in f:
+                p = line.split()
+                if len(p) != 4 or p[0] not in ('4', '6') or not CCODE.match(p[3]):
+                    continue
+                try:
+                    a, b = int(p[1], 16), int(p[2], 16)
+                except ValueError:
+                    continue
+                s, e, c = r[int(p[0])]
+                s.append(a); e.append(b); c.append(sys.intern(p[3]))
+    except OSError:
+        return None
+    return r if r[4][0] else None
+
+def geo_cc(g, ip):  # IP の国（JP など。わからない・自分のネットワークの中の IP なら空）
+    import bisect, ipaddress
+    try:
+        a = ipaddress.ip_address(str(ip).strip('[]'))
+    except ValueError:
+        return ''
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if a.is_private or a.is_loopback or a.is_link_local:
+        return ''
+    s, e, c = g[a.version]
+    x = int(a)
+    i = bisect.bisect_right(s, x) - 1
+    return c[i] if i >= 0 and e[i] >= x else ''
+
+def load_cn():  # 中国の IP の範囲を、（始め, 終わり）の並びにする（IPv4 と IPv6 は別）。無ければ None
+    import ipaddress
+    r = {4: [], 6: []}
+    try:
+        with open(CNL) as f:
+            for line in f:
+                try:
+                    n = ipaddress.ip_network(line.strip(), strict=False)
+                except ValueError:
+                    continue
+                r[n.version].append((int(n.network_address), int(n.broadcast_address)))
+    except OSError:
+        return None
+    for v in r:
+        r[v].sort()
+    return r if r[4] else None
+
+def in_cn(cn, ip):  # 中国の IP か（わからない・自分のネットワークの中の IP なら None）
+    import bisect, ipaddress
+    try:
+        a = ipaddress.ip_address(str(ip).strip('[]'))
+    except ValueError:
+        return None
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if a.is_private or a.is_loopback or a.is_link_local:
+        return None
+    rs = cn[a.version]
+    x = int(a)
+    i = bisect.bisect_right(rs, (x, 1 << 130)) - 1
+    return i >= 0 and rs[i][0] <= x <= rs[i][1]
+
+def set_ipc(d, es, online, cn, geo, stamp):  # 送り元の IP で国を決める（IP そのものは残さない）
+    ip = next((online[e] for e in es if e in online), None)
+    c = in_cn(cn, ip) if ip and cn else None
+    if c is None:
+        return
+    d['ipc'], d['ipt'] = ('cn' if c else 'other'), stamp
+    if geo:
+        d['ipcc'] = geo_cc(geo, ip)
+    elif (d.get('ipcc') == 'CN') != c:   # 一覧がまだ無い：中国かどうかが変わったら、前の国は消す
+        d['ipcc'] = ''
+
+def read_online():  # 今つないでいる名前ごとの、一番最近の送り元の IP（国を決めるのに使うだけで、保存しない）
+    try:
+        r = subprocess.run([XRAY, 'api', 'statsonlineiplist', '--server=127.0.0.1:10085', '-all'], capture_output=True, text=True, timeout=20)
+        o = json.loads(r.stdout[r.stdout.index('{'):]) if r.returncode == 0 else None
+    except Exception:
+        o = None
+    out = {}
+    for u in (o or {}).get('users') or []:
+        if not isinstance(u, dict):
+            continue
+        e = str(u.get('email') or '')
+        if not e:
+            p = str(u.get('name') or '').split('>>>')
+            e = p[1] if len(p) >= 2 else ''
+        ips = u.get('ips')
+        items = []
+        if isinstance(ips, list):
+            items = [(str(x.get('ip') or ''), num(x.get('lastSeen', x.get('last_seen', 0)))) for x in ips if isinstance(x, dict)]
+        elif isinstance(ips, dict):
+            items = [(str(k), num(v)) for k, v in ips.items()]
+        items = [x for x in items if x[0]]
+        if e and items:
+            out[e] = max(items, key=lambda x: x[1])[0]
+    return out
 
 def load(p, default):
     try:
@@ -422,7 +673,7 @@ def save(p, obj, mode=0o600, group=None):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(fd, 'w') as f:
         json.dump(obj, f)
-    if group:
+    if group and not R:
         shutil.chown(tmp, 'root', group)
         os.chmod(tmp, mode)
     os.replace(tmp, p)
@@ -433,7 +684,43 @@ def num(v):
     except Exception:
         return 0
 
-def read_stats():
+def bank():  # Xray のメモリの中の通信量を読んで（読むと 0 に戻る）、控え（pending）に足す。再起動で数字が消えて上限を逃れられないように
+    got, _, _ = read_stats()
+    if not got:
+        return
+    st = load(ST, {})
+    p = {k: num(v) for k, v in (st.get('pending') or {}).items()}
+    for u, b in got.items():
+        p[u] = p.get(u, 0) + b
+    st['pending'] = p
+    save(ST, st)
+
+def restart():
+    if R:
+        return
+    try:
+        bank()
+    except Exception as e:
+        print('bank error:', e, file=sys.stderr)
+    # 続けて頼まれても 5 秒に 1 回まで（全員の接続が切れ続けないように。systemd の起動回数の制限にもかからないように）
+    import time
+    RS = '/run/riftgate-restart.stamp'
+    try:
+        gap = time.time() - os.path.getmtime(RS)
+        if 0 <= gap < 5:
+            time.sleep(5 - gap)
+    except OSError:
+        pass
+    with open(RS, 'a'):
+        pass
+    os.utime(RS)
+    subprocess.run(['systemctl', 'restart', 'riftgate'])
+
+def owner(email):  # 'v:'+友達、'd:'+デバイス+':'+友達、'v:'+デバイス+':'+友達 は、その友達の分として数える
+    m = UTAIL.search(email)
+    return m.group(1) if m else email
+
+def read_stats():  # 友達ごとの合計と、通信があった名前（デバイスごとの最後に使った時刻のため）と、名前ごとの数字（デバイスごとの通信量のため）
     try:
         r = subprocess.run([XRAY, 'api', 'statsquery', '--server=127.0.0.1:10085', '-pattern', 'user', '-reset'],
                            capture_output=True, text=True, timeout=20)
@@ -441,24 +728,27 @@ def read_stats():
     except Exception:
         o = None
     out = {}
+    active = set()
+    per = {}
     for s in (o or {}).get('stat') or []:
         p = str(s.get('name', '')).split('>>>')
         if len(p) >= 4 and p[0] == 'user' and p[2] == 'traffic':
+            v = num(s.get('value', 0))
             u = owner(p[1])
-            out[u] = out.get(u, 0) + num(s.get('value', 0))
-    return out
-
-def owner(email):  # ゲームの動画用の ID（'v:' + 友達の ID）は、その友達の分として数える
-    return email[2:] if email.startswith('v:') else email
+            out[u] = out.get(u, 0) + v
+            per[p[1]] = per.get(p[1], 0) + v
+            if v > 0:
+                active.add(p[1])
+    return out, active, per
 
 def take_requests():  # 友達が自分で出した「出口を変えて」のお願い（お知らせ係が置いたもの）を読んで消す
     reqs = {}
-    R = I + '/req'
-    for n in (os.listdir(R) if os.path.isdir(R) else []):
+    Q = I + '/req'
+    for n in (os.listdir(Q) if os.path.isdir(Q) else []):
         if not UUID.match(n):
             continue
         try:
-            fd = os.open(R + '/' + n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = os.open(Q + '/' + n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd) as f:
                 if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                     o = json.loads(f.read(256))
@@ -467,25 +757,412 @@ def take_requests():  # 友達が自分で出した「出口を変えて」の�
         except Exception:
             pass
         try:
-            os.unlink(R + '/' + n)
+            os.unlink(Q + '/' + n)
         except Exception:
             pass
     return reqs
 
+def make_cc():  # 国ごとの IP の範囲（1 行 1 つの CIDR）を、友達のアプリが読める所に置く（geo.txt が新しくなったときだけ作り直す）
+    import ipaddress
+    out = I + '/cc'
+    try:
+        gm = os.path.getmtime(GEO)
+    except OSError:
+        return
+    try:
+        if os.path.getmtime(out + '/.made') >= gm:
+            return
+    except OSError:
+        pass
+    by = {}
+    f = geo_open()
+    if f is None:
+        return
+    with f:
+        for line in f:
+            p = line.split()
+            if len(p) != 4 or p[0] not in ('4', '6') or not CCODE.match(p[3]):
+                continue
+            A = ipaddress.IPv4Address if p[0] == '4' else ipaddress.IPv6Address
+            low = 8 if p[0] == '4' else 16   # これより広い範囲は分けて書く（友達のアプリは、広すぎる範囲を受け取らない）
+            try:
+                a, b = A(int(p[1], 16)), A(int(p[2], 16))
+                if int(b) < int(a):
+                    continue
+                for n in ipaddress.summarize_address_range(a, b):
+                    by.setdefault(p[3], []).extend(str(x) for x in (n.subnets(new_prefix=low) if n.prefixlen < low else [n]))
+            except (ValueError, ipaddress.AddressValueError):
+                continue
+    if len(by) < 50:   # 一覧がおかしい：前のまま
+        return
+    os.makedirs(out, exist_ok=True)
+    if not R:
+        shutil.chown(out, 'root', 'riftgate-info')
+        os.chmod(out, 0o750)
+    for c, l in by.items():
+        tmp = out + '/' + c + '.new'
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+        with os.fdopen(fd, 'w') as f:
+            f.write('\n'.join(l) + '\n')
+        if not R:
+            shutil.chown(tmp, 'root', 'riftgate-info')
+            os.chmod(tmp, 0o640)
+        os.replace(tmp, out + '/' + c + '.txt')
+    for n in os.listdir(out):   # もう無い国の分は消す
+        if n.endswith('.txt') and n[:-4] not in by:
+            os.unlink(out + '/' + n)
+    with open(out + '/.made', 'w'):
+        pass
+    os.utime(out + '/.made', (gm, gm))
+
+def take_reports(dv, stamp):  # 友達のアプリが知らせた、デバイスごとの国の判定（お知らせ係が置いたもの）を読んで消す
+    Q = I + '/rep'
+    for n in (os.listdir(Q) if os.path.isdir(Q) else []):
+        if n.endswith('.tmp'):   # お知らせ係が書いている途中（残ったものは 1 分たってから消す）
+            try:
+                if datetime.datetime.now().timestamp() - os.lstat(Q + '/' + n).st_mtime > 60:
+                    os.unlink(Q + '/' + n)
+            except Exception:
+                pass
+            continue
+        m = re.match(r'^([0-9a-f-]{36})\.([0-9a-f]{16})$', n)
+        o = None
+        try:
+            fd = os.open(Q + '/' + n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd) as f:
+                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    o = json.loads(f.read(256))
+        except Exception:
+            pass
+        try:
+            os.unlink(Q + '/' + n)
+        except Exception:
+            pass
+        if not m or not UUID.match(m.group(1)) or not isinstance(o, dict) or not RVAL.match(str(o.get('r') or '')) or o.get('w') not in WHY:
+            continue
+        for d in dv.get(m.group(1), []):
+            if d['key'] == m.group(2):
+                d['r'], d['rw'], d['rt'] = o['r'], o['w'], stamp
+
+# ---------- デバイスの登録（ライセンスキーのように、1 つのリンクで使えるデバイスの数を決める） ----------
+# 友達のリンクの ID は「招待の鍵」。友達のアプリが初めてつないだとき、このデバイス専用の ID（と動画用の ID）をもらう。
+# 上限のある友達の招待の鍵は、お知らせ係（登録・使用量・更新）にしか届かない（ルールの名前 invite-block）。
+# strict（PC が決める。1.3.0 から追加した友達）ははじめから、そうでない前からいる友達は、デバイスを 1 台登録してから
+# 台数の上限 0 は制限なし（招待の鍵のままで使える。iPhone などほかのアプリ用）
+# 一覧でデバイスを指す印（デバイスの ID そのものは、つなぐための鍵なので見せない）
+def handle(d):
+    return hashlib.sha256(d['id'].encode()).hexdigest()[:12]
+
+# 使っていないデバイス：最後に使ってから（使っていなければ登録してから）1 日たった。時刻が読めなければ、使っていないとみなす
+def idle(d, now):
+    for k in ('seen', 'added'):
+        try:
+            t = datetime.datetime.strptime(d.get(k) or '', '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+            return (now - t).total_seconds() >= 86400
+        except Exception:
+            continue
+    return True
+
+# 友達のアプリに見せる、このリンクのデバイスの一覧（印・種類・登録した時刻・最後に使った時刻・外せるか）
+def dev_list(ds, now):
+    return [{'h': handle(d), 'kind': d['kind'], 'added': d['added'], 'seen': d['seen'], 'idle': idle(d, now), 'ipc': d.get('ipc') or '', 'ipcc': d.get('ipcc') or ''} for d in ds[:10]]
+
+def maxd(c):
+    return num(c.get('max', 2)) if isinstance(c, dict) else 2
+
+def valid_dev(d):
+    return isinstance(d, dict) and UUID.match(str(d.get('id', ''))) and UUID.match(str(d.get('video', ''))) \
+        and KEY.match(str(d.get('key', ''))) and d.get('kind') in KINDS
+
+def clean_dev(d):
+    return {'id': d['id'], 'video': d['video'], 'key': d['key'], 'kind': d['kind'],
+            'added': str(d.get('added') or '')[:32], 'seen': str(d.get('seen') or '')[:32],
+            # 国の判定（デバイスが知らせたもの）と決め手と、知らせた時刻。今月の通信量（um の月の分）と、前回読んだときからの速さ（バイト/秒）
+            'r': d.get('r') if RVAL.match(str(d.get('r') or '')) else '', 'rw': d.get('rw') if d.get('rw') in WHY else '',
+            'rt': str(d.get('rt') or '')[:32], 'used': num(d.get('used')), 'um': str(d.get('um') or '')[:7], 'rate': num(d.get('rate')),
+            # 送り元の IP で決めた国（cn / other。IP そのものは残さない）と、決めた時刻。ipcc は同じ IP の国（JP など。表示だけに使う）
+            'ipc': d.get('ipc') if d.get('ipc') in ('cn', 'other') else '', 'ipt': str(d.get('ipt') or '')[:32],
+            'ipcc': d.get('ipcc') if CCODE.match(str(d.get('ipcc') or '')) else ''}
+
+# 招待の鍵では出られない友達：PC が strict にした友達と、一度でもデバイスを登録した友達
+def strict_set(clients, dv):
+    reg = load(REG, [])
+    reg = {f for f in (reg if isinstance(reg, list) else []) if isinstance(f, str) and UUID.match(f)}
+    ids = {c['id'] for c in clients}
+    now = (reg | set(dv)) & ids   # 削除された友達は忘れる
+    if now != reg:
+        save(REG, sorted(now))
+    return now | {c['id'] for c in clients if c.get('strict') is True}
+
+def load_devices(lim, clients):
+    dv = load(DV, None)
+    if not isinstance(dv, dict):   # はじめて（新しいサーバー）：PC の控えから始める
+        dv = {}
+        for c in clients:
+            ds = [clean_dev(d) for d in (c.get('devices') or []) if valid_dev(d)]
+            if ds:
+                dv[c['id']] = ds
+    dv = {f: [clean_dev(d) for d in ds if valid_dev(d)] for f, ds in dv.items() if UUID.match(f) and isinstance(ds, list)}
+    # PC で外したデバイスを消す
+    gone = {str(x) for x in (lim.get('remove_devices') or [])}
+    if gone:
+        dv = {f: [d for d in ds if d['id'] not in gone] for f, ds in dv.items()}
+    # 削除された友達のデバイスも消す
+    ids = {c['id'] for c in clients}
+    return {f: ds for f, ds in dv.items() if f in ids and ds}
+
+def dev_emails(d, f):
+    return ('d:' + d['id'] + ':' + f, 'v:' + d['id'] + ':' + f)
+
+# Xray の設定に、デバイスごとの ID・招待の鍵の制限・家から出す決まりを入れる。変わったら True
+def apply_devices(cfg, dv, mx, over, strict):
+    changed = False
+    clients = cfg['inbounds'][0]['settings']['clients']
+    want = {}
+    for f, ds in dv.items():
+        if f in over:
+            continue
+        for d in ds:
+            e, ve = dev_emails(d, f)
+            want[e] = d['id']
+            want[ve] = d['video']
+    keep = []
+    for c in clients:
+        e = str(c.get('email', ''))
+        is_dev = e.startswith('d:') or (e.startswith('v:') and e.count(':') == 2)
+        if is_dev and (e not in want or want[e] != c.get('id')):
+            changed = True
+            continue
+        keep.append(c)
+    have = {str(c.get('email', '')) for c in keep}
+    for e, i in want.items():
+        if e not in have:
+            keep.append({'id': i, 'flow': 'xtls-rprx-vision', 'email': e})
+            changed = True
+    cfg['inbounds'][0]['settings']['clients'] = keep
+    rules = cfg.get('routing', {}).get('rules', [])
+    invites = []
+    for f in sorted(mx):
+        if mx[f] > 0 and (dv.get(f) or f in strict):
+            invites += [f, 'v:' + f]
+    old = [r for r in rules if r.get('ruleTag') == 'invite-block']
+    new_rules = [r for r in rules if r.get('ruleTag') != 'invite-block']
+    if invites:
+        at = next((i + 1 for i, r in enumerate(new_rules) if r.get('outboundTag') == 'info'), 0)
+        new_rules.insert(at, {'ruleTag': 'invite-block', 'inboundTag': ['in'], 'user': sorted(invites), 'outboundTag': 'block'})
+    # 家から出している友達：その友達の動画用 ID が決まりに入っていれば、デバイスごとの動画用 ID も入れる
+    for r in new_rules:
+        if r.get('outboundTag') == 'home' and isinstance(r.get('user'), list):
+            us = [u for u in r['user'] if not (u.startswith('v:') and u.count(':') == 2)]
+            homef = {u[2:] for u in us if u.startswith('v:') and UUID.match(u[2:])}
+            for f in sorted(homef):
+                for d in dv.get(f, []):
+                    us.append(dev_emails(d, f)[1])
+            if us != r['user']:
+                r['user'] = us
+                changed = True
+    if [r.get('user') for r in old] != [r.get('user') for r in new_rules if r.get('ruleTag') == 'invite-block']:
+        changed = True
+    cfg['routing']['rules'] = new_rules
+    return changed
+
+def write_config(cfg):
+    tmp = D + '/usage.new.json'
+    save(tmp, cfg)
+    if subprocess.run([XRAY, 'run', '-test', '-c', tmp], capture_output=True).returncode == 0:
+        if not R:
+            shutil.chown(tmp, 'root', 'nogroup')
+            os.chmod(tmp, 0o640)
+        os.replace(tmp, C)
+        restart()
+        return True
+    os.remove(tmp)
+    return False
+
 mode = sys.argv[1] if len(sys.argv) > 1 else 'tick'
-lock = open('/run/riftgate.lock', 'a')
+if mode == 'bank':   # 再起動の前に通信量を控えに足す（呼ぶ側が鍵を持っているときだけ使う。ここでは鍵を取らない）
+    try:
+        bank()
+    except Exception as e:
+        print('bank error:', e, file=sys.stderr)
+    sys.exit(0)
+if mode == 'where':   # 続けて知らせが来ても 2 秒に 1 回まで（友達が知らせを連打しても、サーバーが重くならないように。待つ間は鍵を持たない）
+    import time
+    WS = R + '/run/riftgate-where.stamp'
+    try:
+        gap = time.time() - os.path.getmtime(WS)
+        if 0 <= gap < 2:
+            time.sleep(2 - gap)
+    except OSError:
+        pass
+    with open(WS, 'a'):
+        pass
+    os.utime(WS)
+lock = open(R + '/run/riftgate.lock', 'a')
 fcntl.flock(lock, fcntl.LOCK_EX)  # PC からの書き換え・期限切れ処理と重ならないように
 if mode == 'requests':  # PC が 20 秒ごとに呼ぶ軽い確認：お願いだけを渡す（通信量には触らない）
     print(json.dumps({'req': take_requests()}))
     sys.exit(0)
 now = datetime.datetime.now(datetime.timezone.utc)
+stamp = now.strftime('%Y-%m-%dT%H:%M:%SZ')
 month = now.strftime('%Y-%m')
+
+if mode == 'activate':  # 友達のアプリからの「このデバイスを登録して」（お知らせ係が置く。届いたらすぐ動く）
+    lim = load(L, None)
+    lim = lim if isinstance(lim, dict) else {}
+    clients = [c for c in (lim.get('clients') or []) if isinstance(c, dict) and UUID.match(str(c.get('id', '')))]
+    cl = {c['id']: c for c in clients}
+    dv = load_devices(lim, clients)
+    AQ = I + '/act-req'
+    AO = I + '/act'
+    added = False
+    # 設定が変わる頼み（登録・外す・kick）の回数。1 時間に 6 回まで（登録と外すを繰り返して、全員の接続を切り続けられないように）
+    RL = D + '/act-rate.json'
+    rate = load(RL, {})
+    rate = {f: [x for x in v if isinstance(x, (int, float)) and now.timestamp() - x < 3600] for f, v in (rate if isinstance(rate, dict) else {}).items() if UUID.match(str(f)) and isinstance(v, list)}
+    rate = {f: v for f, v in rate.items() if v}
+    def busy(f):
+        return len(rate.get(f, [])) >= 6
+    def count(f):
+        rate.setdefault(f, []).append(now.timestamp())
+    for n in (os.listdir(AQ) if os.path.isdir(AQ) else []):
+        m = re.match(r'^([0-9a-f-]{36})\.([0-9a-f]{16})$', n)
+        kind = None
+        hh = ''
+        try:
+            fd = os.open(AQ + '/' + n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd) as f:
+                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    o = json.loads(f.read(256))
+                    kind = o.get('k')
+                    hh = str(o.get('h') or '')
+        except Exception:
+            pass
+        def drop():   # 頼みを消す（返事を書いてから。消してから書くと、そのあいだに前の返事を読まれるため）
+            try:
+                os.unlink(AQ + '/' + n)
+            except Exception:
+                pass
+        if not m or not UUID.match(m.group(1)) or (kind not in KINDS and kind not in ('remove', 'kick')):
+            drop()
+            continue
+        f, key = m.group(1), m.group(2)
+        if f not in cl:
+            res = {'error': 'unknown'}
+        elif kind in ('kick', 'remove') and busy(f) or kind in KINDS and busy(f) and not any(d['key'] == key for d in dv.get(f, [])):
+            res = {'error': 'busy'}   # 少し時間をおいてから（1 時間に 6 回まで）
+        elif kind == 'kick':   # 台数がいっぱいの新しいデバイスが、使っていないデバイスを外す（いつも使っているデバイスは外せない）
+            ds = dv.get(f, [])
+            t = [d for d in ds if re.match(r'^[0-9a-f]{12}$', hh) and handle(d) == hh]
+            if not t:
+                res = {'error': 'gone'}
+            elif not idle(t[0], now):
+                res = {'error': 'recent'}
+            else:
+                dv[f] = [d for d in ds if d is not t[0]]
+                added = True   # 設定を書き直す
+                count(f)
+                res = {'kicked': True}
+        elif kind == 'remove':   # 友達が自分で外す：その鍵のデバイスだけを外す（無ければ何もしない）
+            ds = dv.get(f, [])
+            left = [d for d in ds if d['key'] != key]
+            if len(left) != len(ds):
+                dv[f] = left
+                added = True   # 設定を書き直す
+                count(f)
+            res = {'removed': True}
+        else:
+            mx = maxd(cl[f])
+            ds = dv.setdefault(f, [])
+            same = [d for d in ds if d['key'] == key]
+            if same:
+                res = {'id': same[0]['id'], 'video': same[0]['video']}
+            elif mx == 0:
+                res = {'unlimited': True}
+            elif len(ds) >= mx:
+                # どのデバイスで使われているか（外せるのは、1 日使っていないデバイスだけ）
+                res = {'error': 'full', 'max': mx, 'now': stamp,
+                       'devices': dev_list(ds, now)}
+            else:
+                d = {'id': str(uuid.uuid4()), 'video': str(uuid.uuid4()), 'key': key, 'kind': kind, 'added': stamp, 'seen': ''}
+                ds.append(d)
+                added = True
+                count(f)
+                res = {'id': d['id'], 'video': d['video']}
+        if not dv.get(f):
+            dv.pop(f, None)
+        res['max'] = maxd(cl.get(f))
+        if os.path.isdir(AO):
+            save(AO + '/' + n + '.json', res, 0o640, 'riftgate-info')
+        drop()
+    save(RL, rate)
+    if added:
+        save(DV, dv)
+        cfg = load(C, None)
+        if isinstance(cfg, dict):
+            try:
+                inside = {owner(str(c.get('email', ''))) for c in cfg['inbounds'][0]['settings']['clients']}
+                over = {f for f in cl if f not in inside}   # 上限を超えて外されている友達
+                if apply_devices(cfg, dv, {f: maxd(c) for f, c in cl.items()}, over, strict_set(clients, dv)):
+                    write_config(cfg)
+            except Exception as e:
+                print('device error:', e, file=sys.stderr)
+        # 友達のアプリの「デバイスを管理」の一覧を、すぐ新しくする（使用量の表は 1 分ごとにも書き直す）
+        try:
+            tb = load(I + '/usage.json', None)
+            if isinstance(tb, dict):
+                for f in cl:
+                    if isinstance(tb.get(f), dict):
+                        tb[f]['list'] = dev_list(dv.get(f, []), now)
+                        tb[f]['devices'] = len(dv.get(f, []))
+                        tb[f]['max'] = maxd(cl[f])
+                save(I + '/usage.json', tb, 0o640, 'riftgate-info')
+        except Exception as e:
+            print('usage table error:', e, file=sys.stderr)
+    sys.exit(0)
+
+if mode == 'where':  # 友達のアプリが国の判定を知らせた（つないだ直後）：すぐに送り元の IP で国を決め、友達のアプリの一覧に載せる（1 分待たない）
+    lim = load(L, None)
+    if not isinstance(lim, dict) or not isinstance(lim.get('clients'), list):   # 上限の表が無い・壊れている：デバイスの表を書き換えない
+        sys.exit(0)
+    clients = [c for c in (lim.get('clients') or []) if isinstance(c, dict) and UUID.match(str(c.get('id', '')))]
+    dv = load_devices(lim, clients)
+    take_reports(dv, stamp)
+    cn = load_cn()
+    online = read_online() if cn else {}
+    geo = load_geo() if online else None
+    for f, ds in dv.items():
+        for d in ds:
+            set_ipc(d, dev_emails(d, f), online, cn, geo, stamp)
+    save(DV, dv)
+    try:
+        tb = load(I + '/usage.json', None)
+        if isinstance(tb, dict):
+            for f in dv:
+                if isinstance(tb.get(f), dict):
+                    tb[f]['list'] = dev_list(dv.get(f, []), now)
+            save(I + '/usage.json', tb, 0o640, 'riftgate-info')
+    except Exception as e:
+        print('usage table error:', e, file=sys.stderr)
+    # 書きかけ（.tmp）だけが残っているときは、続けて起こされすぎないよう少し待つ（書きかけは 1 分たつと消す）
+    if os.path.isdir(I + '/rep') and os.listdir(I + '/rep'):
+        lock.close()   # 待つ間は鍵を放す（ほかの係を待たせない）
+        import time
+        time.sleep(2)
+    sys.exit(0)
+
 st = load(ST, {})
 pending = {k: num(v) for k, v in (st.get('pending') or {}).items()}
-for u, b in read_stats().items():
+got, active, per = read_stats()
+last_read = st.get('read')
+dt = now.timestamp() - last_read if isinstance(last_read, (int, float)) else 0
+dt = dt if 1 <= dt <= 600 else 60   # 前回読んだときからの秒数（わからなければ、ふつうの 1 分）
+st['read'] = now.timestamp()
+for u, b in got.items():
     pending[u] = pending.get(u, 0) + b
 
 lim = load(L, None)
+dv = {}
 if isinstance(lim, dict):
     used = {k: num(v) for k, v in (lim.get('used') or {}).items()}
     rolled = lim.get('month') != month
@@ -496,6 +1173,29 @@ if isinstance(lim, dict):
     caps = lim.get('caps') if isinstance(lim.get('caps'), dict) else {}
     friends = [c for c in (lim.get('clients') or []) if isinstance(c, dict) and UUID.match(str(c.get('id', '')))]
     fids = [c['id'] for c in friends]
+    mx = {c['id']: maxd(c) for c in friends}
+    dv = load_devices(lim, friends)
+    take_reports(dv, stamp)
+    try:
+        make_cc()
+    except Exception as e:
+        print('cc error:', e, file=sys.stderr)
+    cn = load_cn()
+    online = read_online() if cn else {}
+    geo = load_geo() if online else None
+    # デバイスごとの最後に使った時刻・今月の通信量・速さ・送り元の IP の国
+    for f, ds in dv.items():
+        for d in ds:
+            es = dev_emails(d, f)
+            if any(e in active for e in es):
+                d['seen'] = stamp
+            b = sum(per.get(e, 0) for e in es)
+            if d.get('um') != month:
+                d['used'], d['um'] = 0, month
+            d['used'] = num(d.get('used')) + b
+            d['rate'] = int(b / dt)
+            set_ipc(d, es, online, cn, geo, stamp)
+    save(DV, dv)
     # 友達ごとの上限（PC が決める。無ければ全員共通の cap。どちらも無ければ止めない）
     capu = {u: num(caps[u]) if u in caps else (num(lim['cap']) if 'cap' in lim else None) for u in fids}
     est = {u: used.get(u, 0) + pending.get(u, 0) for u in fids}
@@ -515,22 +1215,15 @@ if isinstance(lim, dict):
                     v = str(c.get('video') or '')
                     if UUID.match(v) and v != c['id'] and v not in have:
                         keep.append({'id': v, 'flow': 'xtls-rprx-vision', 'email': 'v:' + c['id']})
-            if keep != clients:
-                cfg['inbounds'][0]['settings']['clients'] = keep
-                tmp = D + '/usage.new.json'
-                save(tmp, cfg)
-                if subprocess.run([XRAY, 'run', '-test', '-c', tmp], capture_output=True).returncode == 0:
-                    shutil.chown(tmp, 'root', 'nogroup')
-                    os.chmod(tmp, 0o640)
-                    os.replace(tmp, C)
-                    subprocess.run(['systemctl', 'restart', 'riftgate'])
-                    print('limits applied, off:', len([c for c in clients if c not in keep]), file=sys.stderr)
-                else:
-                    os.remove(tmp)
+            changed = keep != clients
+            cfg['inbounds'][0]['settings']['clients'] = keep
+            if apply_devices(cfg, dv, mx, over, strict_set(friends, dv)):
+                changed = True
+            if changed and write_config(cfg):
+                print('limits applied', file=sys.stderr)
         except Exception as e:
             print('limit error:', e, file=sys.stderr)
     if os.path.isdir(I):
-        stamp = now.strftime('%Y-%m-%dT%H:%M:%SZ')
         video = {c['id']: str(c.get('video') or '') for c in friends}
         home = {c['id']: str(c.get('home') or '')[:32] for c in friends}   # 「家から出す」の期限（PC が決めたもの）
         seen = str(lim.get('seen') or '')[:32]                             # PC が最後に表を送ってきた時刻（PC が動いているか）
@@ -538,16 +1231,32 @@ if isinstance(lim, dict):
         left = {c['id']: num(c['changes_left']) if 'changes_left' in c else -1 for c in friends}   # 出口の切り替えの残り回数（-1 = わからない）
         reset = {c['id']: str(c.get('changes_reset') or '')[:32] for c in friends}                # 使い切ったとき、また使える時刻
         # 家から出すサイトとアプリ（PC が決めたもの。形と数を確かめてから渡す）
+        region = lim.get('region') if lim.get('region') in ('cn', 'other') else 'auto'   # 友達がいる国（PC が決める。無ければ自動）
+        regions = {c['id']: c['region'] if c.get('region') in ('auto', 'cn', 'other') else region for c in friends}   # 人ごとの設定があればそちら
+        # 友達がいる国（自動・全部中継・国のコード）。region は前の版のアプリ用（cn / other / auto）
+        old = {'cn': 'CN', 'other': 'none', 'auto': 'auto'}
+        place = lim.get('place') if PLACE.match(str(lim.get('place') or '')) else old.get(region, 'auto')
+        places = {c['id']: c['place'] if PLACE.match(str(c.get('place') or '')) else old.get(c.get('region')) or place for c in friends}
+        home_ok = {c['id']: c.get('home_ok') is not False for c in friends}   # 友達が自分で家から出すのを頼めるか（無ければ許可）
         hsites = [x for x in (lim.get('home_sites') or []) if isinstance(x, str) and re.match(r'^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$', x) and len(x) <= 253][:50]
         happs = [x for x in (lim.get('home_apps') or []) if isinstance(x, str) and re.match(r'^[A-Za-z0-9][A-Za-z0-9 _.()+-]{0,59}\.exe$', x, re.I)][:30]
         table = {u: {'used': est[u], 'cap': capu[u] or 0, 'month': month, 'updated': stamp,
                      'video': video[u] if UUID.match(video[u]) else '', 'home': home[u], 'host': seen,
                      'queue': queue[u], 'waiting': num(lim.get('waiting', 0)),
-                     'left': left[u], 'reset': reset[u], 'sites': hsites, 'apps': happs} for u in fids}
+                     'left': left[u], 'reset': reset[u], 'sites': hsites, 'apps': happs,
+                     'devices': len(dv.get(u, [])), 'max': mx[u], 'list': dev_list(dv.get(u, []), now), 'region': regions[u], 'place': places[u], 'home_ok': home_ok[u]} for u in fids}
         try:
             save(I + '/usage.json', table, 0o640, 'riftgate-info')
         except Exception as e:
             print('usage table error:', e, file=sys.stderr)
+        # 登録の返事は 1 日で消す
+        AO = I + '/act'
+        for n in (os.listdir(AO) if os.path.isdir(AO) else []):
+            try:
+                if now.timestamp() - os.path.getmtime(AO + '/' + n) > 86400:
+                    os.unlink(AO + '/' + n)
+            except Exception:
+                pass
     if mode == 'collect':  # PC が受け取った分は、こちらの合計にも入れておく
         for u, b in pending.items():
             used[u] = used.get(u, 0) + b
@@ -556,10 +1265,100 @@ if isinstance(lim, dict):
 
 if mode == 'collect':
     reqs = take_requests()   # 友達のお願いも一緒に PC に渡す
-    print(json.dumps({'stat': [{'name': 'user>>>%s>>>traffic>>>downlink' % u, 'value': b} for u, b in pending.items()], 'req': reqs}))
+    print(json.dumps({'stat': [{'name': 'user>>>%s>>>traffic>>>downlink' % u, 'value': b} for u, b in pending.items()], 'req': reqs, 'devices': dv}))
     pending = {}
 st['pending'] = pending
 save(ST, st)
+";
+
+        // IP の国の一覧を作る係（7 日に 1 回。友達の IP は外に出さず、IP の登録機関 5 つの公開一覧をまとめて取るだけ）
+        // 一覧の形：「版 始め 終わり 国」（始めと終わりは 16 進）。重なり・つながる同じ国の範囲はまとめる。
+        // 国名の表示と、友達の国の IP の範囲（その国のサイトは中継しない）に使う
+        public const string GeoScript =
+@"import ipaddress, os, re, sys, time, urllib.error, urllib.request
+R = os.environ.get('RIFTGATE_TEST_ROOT', '')   # 手元で試すときだけ（ふつうは空）
+G = R + '/var/lib/riftgate-geo'
+OUT = G + '/geo.txt'
+SRC = ('https://ftp.apnic.net/stats/apnic/delegated-apnic-latest',
+       'https://ftp.arin.net/pub/stats/arin/delegated-arin-extended-latest',
+       'https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-latest',
+       'https://ftp.lacnic.net/pub/stats/lacnic/delegated-lacnic-latest',
+       'https://ftp.afrinic.net/pub/stats/afrinic/delegated-afrinic-latest')
+TEST = os.environ.get('RIFTGATE_TEST_GEO_DIR', '')   # 手元で試すときだけ：取りに行かず、このフォルダのファイルを読む
+CC = re.compile(r'^[A-Z]{2}$')
+MAXB = 64 << 20   # 1 つの一覧の大きさの上限
+
+try:
+    if time.time() - os.path.getmtime(OUT) < 7 * 86400 and '--force' not in sys.argv:
+        sys.exit(0)
+except OSError:
+    pass
+
+class HttpsOnly(urllib.request.HTTPRedirectHandler):   # 転送先も https だけ
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith('https://'):
+            raise urllib.error.HTTPError(newurl, code, 'redirect to non-https', headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+opener = urllib.request.build_opener(HttpsOnly)
+
+def lines(u):
+    if TEST:
+        with open(os.path.join(TEST, u.rsplit('/', 1)[1]), 'rb') as f:
+            yield from f
+        return
+    req = urllib.request.Request(u, headers={'User-Agent': 'riftgate-geo'})
+    n = 0
+    with opener.open(req, timeout=60) as r:
+        while True:
+            b = r.readline(4096)
+            if not b:
+                return
+            n += len(b)
+            if n > MAXB:
+                raise ValueError('too large')
+            yield b
+
+rows = []
+for u in SRC:
+    got = 0
+    for raw in lines(u):
+        p = raw.decode('ascii', 'replace').strip().split('|')
+        if len(p) < 7 or p[2] not in ('ipv4', 'ipv6') or p[6] not in ('allocated', 'assigned') or not CC.match(p[1]):
+            continue
+        try:
+            if p[2] == 'ipv4':
+                a = int(ipaddress.IPv4Address(p[3]))
+                n = int(p[4])
+                if n <= 0 or n > 1 << 24 or a + n > 1 << 32:   # 1 行で /8 より広い範囲は無い（あれば一覧がおかしい）
+                    continue
+                rows.append((4, a, a + n - 1, p[1]))
+            else:
+                if int(p[4]) < 16:   # /16 より広い範囲は無い（あれば一覧がおかしい）
+                    continue
+                net = ipaddress.IPv6Network(p[3] + '/' + p[4])
+                rows.append((6, int(net.network_address), int(net.broadcast_address), p[1]))
+            got += 1
+        except ValueError:
+            continue
+    if got < 1000:   # 途中で切れた・形が違う一覧では、前の一覧のまま
+        sys.exit('few rows: ' + u)
+rows.sort()
+merged = []
+for r in rows:
+    m = merged[-1] if merged else None
+    if m and m[0] == r[0] and m[3] == r[3] and r[1] <= m[2] + 1:
+        if r[2] > m[2]:
+            merged[-1] = (m[0], m[1], r[2], m[3])
+    else:
+        merged.append(r)
+os.makedirs(G, exist_ok=True)
+with open(OUT + '.new', 'w') as f:
+    for v, a, b, c in merged:
+        f.write('%d %x %x %s\n' % (v, a, b, c))
+os.chmod(OUT + '.new', 0o644)
+os.replace(OUT + '.new', OUT)
+print('rows', len(rows), 'ranges', len(merged))
 ";
 
         // お知らせ係を入れる（何度実行しても同じ結果になる）
@@ -571,9 +1370,17 @@ save(ST, st)
             sb.Append("mkdir -p " + InfoDir + "/client\n");
             sb.Append("chown -R root:" + InfoUser + " " + InfoDir + "\n");
             sb.Append("chmod 750 " + InfoDir + " " + InfoDir + "/client\n");
-            sb.Append("find " + InfoDir + " -type f -exec chmod 640 {} +\n");
+            // 友達のアプリ（お知らせ係）が書ける所の中は触らない（差し替えられたリンクの先の権限を変えないように）
+            sb.Append("find " + InfoDir + " \\( -path " + InfoDir + "/req -o -path " + InfoDir + "/act-req -o -path " + InfoDir + "/rep \\) -prune -o -type f -exec chmod 640 {} +\n");
             // 友達の「出口を変えて」のお願いを置く所（お知らせ係だけが書ける。読んで消すのは root の通信量係）
             sb.Append("mkdir -p " + InfoDir + "/req && chown " + InfoUser + ":" + InfoUser + " " + InfoDir + "/req && chmod 700 " + InfoDir + "/req\n");
+            // デバイスの登録：頼む所（お知らせ係だけが書ける）と、返事を置く所（root が書き、お知らせ係は読むだけ）
+            sb.Append("mkdir -p " + InfoDir + "/act-req && chown " + InfoUser + ":" + InfoUser + " " + InfoDir + "/act-req && chmod 700 " + InfoDir + "/act-req\n");
+            sb.Append("mkdir -p " + InfoDir + "/act && chown root:" + InfoUser + " " + InfoDir + "/act && chmod 750 " + InfoDir + "/act\n");
+            // デバイスの国の判定の知らせを置く所（お知らせ係だけが書ける。読んで消すのは root の通信量係）
+            sb.Append("mkdir -p " + InfoDir + "/rep && chown " + InfoUser + ":" + InfoUser + " " + InfoDir + "/rep && chmod 700 " + InfoDir + "/rep\n");
+            // 国ごとの IP の範囲を置く所（root が書き、お知らせ係は読むだけ）
+            sb.Append("mkdir -p " + InfoDir + "/cc && chown root:" + InfoUser + " " + InfoDir + "/cc && chmod 750 " + InfoDir + "/cc\n");
             sb.Append("mkdir -p /opt/riftgate\n");
             sb.Append("cat > /opt/riftgate/info.py <<'RIFTGATE_EOF'\n").Append(InfoScript.Replace("\r\n", "\n")).Append("RIFTGATE_EOF\n");
             sb.Append("chmod 644 /opt/riftgate/info.py\n");
@@ -598,8 +1405,14 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 ProtectProc=invisible
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 InaccessiblePaths=/usr/local/etc/riftgate
-ReadWritePaths=/var/lib/riftgate-info/req
+ReadWritePaths=/var/lib/riftgate-info/req /var/lib/riftgate-info/act-req /var/lib/riftgate-info/rep
 RestrictNamespaces=yes
 LockPersonality=yes
 SystemCallFilter=@system-service
@@ -618,10 +1431,79 @@ WantedBy=multi-user.target
             // 通信量係（root で動く：Xray の設定を書き換えて再起動するため。PC がオフでも上限で止める）
             sb.Append("cat > /opt/riftgate/usage.py <<'RIFTGATE_EOF'\n").Append(UsageScript.Replace("\r\n", "\n")).Append("RIFTGATE_EOF\n");
             sb.Append("chmod 644 /opt/riftgate/usage.py\n");
-            sb.Append("cat > /etc/systemd/system/riftgate-usage.service <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: count usage and apply monthly limits\n\n[Service]\nType=oneshot\nUMask=0077\nExecStart=/usr/bin/python3 /opt/riftgate/usage.py tick\nRIFTGATE_EOF\n");
+            sb.Append("cat > /etc/systemd/system/riftgate-usage.service <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: count usage and apply monthly limits\n\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=10min\nMemoryMax=512M\nExecStart=/usr/bin/python3 /opt/riftgate/usage.py tick\nRIFTGATE_EOF\n");
             sb.Append("cat > /etc/systemd/system/riftgate-usage.timer <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate usage check\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\nAccuracySec=10s\n\n[Install]\nWantedBy=timers.target\nRIFTGATE_EOF\n");
             sb.Append("systemctl daemon-reload\n");
             sb.Append("systemctl enable --now riftgate-usage.timer\n");
+            // 登録の頼みが届いたら、すぐ決める（1 分待たない）
+            sb.Append("cat > /etc/systemd/system/riftgate-activate.service <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: register friend devices\n# 続けて頼まれても止めない（起動の回数の制限にかかると、見張り役ごと止まってしまうため）\nStartLimitIntervalSec=0\n\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=5min\nMemoryMax=512M\nExecStart=/usr/bin/python3 /opt/riftgate/usage.py activate\nRIFTGATE_EOF\n");
+            sb.Append("cat > /etc/systemd/system/riftgate-activate.path <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: watch device registration requests\n\n[Path]\nDirectoryNotEmpty=/var/lib/riftgate-info/act-req\n\n[Install]\nWantedBy=paths.target\nRIFTGATE_EOF\n");
+            sb.Append("systemctl daemon-reload\n");
+            sb.Append("systemctl enable --now riftgate-activate.path\n");
+            // 国の判定の知らせが届いたら（友達のアプリがつないだ直後）、すぐ送り元の IP で国を決める（1 分待たない）
+            sb.Append("cat > /etc/systemd/system/riftgate-where.service <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: decide the country of newly connected devices from their source IP\n# 続けて頼まれても止めない（起動の回数の制限にかかると、見張り役ごと止まってしまうため）\nStartLimitIntervalSec=0\n\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=5min\nMemoryMax=512M\nExecStart=/usr/bin/python3 /opt/riftgate/usage.py where\nRIFTGATE_EOF\n");
+            sb.Append("cat > /etc/systemd/system/riftgate-where.path <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: watch country reports\n\n[Path]\nDirectoryNotEmpty=/var/lib/riftgate-info/rep\n\n[Install]\nWantedBy=paths.target\nRIFTGATE_EOF\n");
+            sb.Append("systemctl daemon-reload\n");
+            sb.Append("systemctl enable --now riftgate-where.path\n");
+            // 中継が続けて再起動しても、systemd に止められないようにする（止まると、PC が直すまで全員つながらない。間隔は usage.py が 5 秒あける）
+            sb.Append("mkdir -p /etc/systemd/system/riftgate.service.d\n");
+            sb.Append("printf '[Unit]\\nStartLimitIntervalSec=0\\n' > /etc/systemd/system/riftgate.service.d/limit.conf\n");
+            // Xray の管理用の窓口（127.0.0.1:" + XrayConfig.ApiPort + "）には、お知らせ係と Xray 自身（nobody）からはつながせない（root と SSH の利用者だけ）
+            sb.Append("cat > /opt/riftgate/fw.sh <<'RIFTGATE_EOF'\n#!/bin/sh\ncommand -v iptables >/dev/null 2>&1 || exit 0\nfor u in riftgate-info nobody; do\n  id -u \"$u\" >/dev/null 2>&1 || continue\n  iptables -C OUTPUT -o lo -p tcp --dport " + XrayConfig.ApiPort + " -m owner --uid-owner \"$u\" -j REJECT 2>/dev/null || iptables -I OUTPUT -o lo -p tcp --dport " + XrayConfig.ApiPort + " -m owner --uid-owner \"$u\" -j REJECT\ndone\nexit 0\nRIFTGATE_EOF\n");
+            sb.Append("chmod 755 /opt/riftgate/fw.sh\n");
+            sb.Append("cat > /etc/systemd/system/riftgate-fw.service <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: keep the Xray API port away from service users\nAfter=network.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh /opt/riftgate/fw.sh\n\n[Install]\nWantedBy=multi-user.target\nRIFTGATE_EOF\n");
+            sb.Append("systemctl daemon-reload\n");
+            sb.Append("systemctl enable riftgate-fw.service\n");
+            sb.Append("systemctl restart riftgate-fw.service || true\n");
+            // IP の国の一覧を作る係（外へ取りに行くので、root ではなくその場だけの利用者で、書ける所を自分のフォルダだけにして動かす）
+            sb.Append("cat > /opt/riftgate/geo.py <<'RIFTGATE_EOF'\n").Append(GeoScript.Replace("\r\n", "\n")).Append("RIFTGATE_EOF\n");
+            sb.Append("chmod 644 /opt/riftgate/geo.py\n");
+            sb.Append("cat > /etc/systemd/system/riftgate-geo.service <<'RIFTGATE_EOF'\n");
+            sb.Append(Unit(@"[Unit]
+Description=Riftgate: IP country list from the IP registries (display only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=riftgate-geo
+StateDirectoryMode=0755
+ExecStart=/usr/bin/python3 /opt/riftgate/geo.py
+Nice=10
+TimeoutStartSec=15min
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+InaccessiblePaths=/usr/local/etc/riftgate /var/lib/riftgate-info
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# サーバーの中（127.0.0.1 の Xray の管理用の窓口など）には届かせない。名前を引く窓口（127.0.0.53・127.0.0.54）だけ通す
+IPAddressDeny=localhost 169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+IPAddressAllow=127.0.0.53/32 127.0.0.54/32
+MemoryMax=256M
+"));
+            sb.Append("RIFTGATE_EOF\n");
+            // 6 時間ごとに起こす（一覧が 7 日より新しければ、何もせずに終わる。失敗したら 6 時間後にもう一度）
+            sb.Append("cat > /etc/systemd/system/riftgate-geo.timer <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate IP country list check\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=6h\nRandomizedDelaySec=30min\n\n[Install]\nWantedBy=timers.target\nRIFTGATE_EOF\n");
+            sb.Append("systemctl daemon-reload\n");
+            sb.Append("systemctl enable --now riftgate-geo.timer\n");
+            sb.Append("systemctl start --no-block riftgate-geo.service\n");
             sb.Append("systemctl enable riftgate-info\n");
             sb.Append("systemctl restart riftgate-info\n");
             sb.Append("sleep 1\n");
@@ -655,7 +1537,7 @@ if not expired:
 rules = []
 for r in cfg['routing']['rules']:
     if r.get('outboundTag') == 'home' and 'user' in r:
-        r['user'] = [x for x in r['user'] if x not in expired and not (x.startswith('v:') and x[2:] in expired)]
+        r['user'] = [x for x in r['user'] if x not in expired and x[-36:] not in expired]
         if not r['user']:
             continue  # 空の決まりは全員に当たってしまうので消す
     rules.append(r)
@@ -673,6 +1555,9 @@ os.replace(tmp, C)
 for u in expired:
     until.pop(u, None)
 json.dump(until, open(U, 'w'))
+# 再起動で Xray のメモリの中の通信量が消えないよう、先に控えに足す（この係は鍵を持っているので、bank は鍵を取らない）
+if os.path.isfile('/opt/riftgate/usage.py'):
+    subprocess.run(['/usr/bin/python3', '/opt/riftgate/usage.py', 'bank'], capture_output=True, timeout=60)
 subprocess.run(['systemctl', 'restart', 'riftgate'])
 print('returned to VPS:', len(expired))
 ";
@@ -955,6 +1840,7 @@ WantedBy=multi-user.target
                 "out=$(/opt/riftgate/xray run -test -c " + D + "/new.json 2>&1) || { echo \"$out\" | tail -n 3; rm -f " + D + "/new.json " + D + "/home-until.new; exit 1; }; " +
                 "install -m 640 -o root -g nogroup " + D + "/new.json " + D + "/config.json && rm -f " + D + "/new.json && " +
                 "mv " + D + "/home-until.new " + D + "/home-until.json && " +
+                "{ if grep -q \"mode == 'bank'\" /opt/riftgate/usage.py 2>/dev/null; then /usr/bin/python3 /opt/riftgate/usage.py bank >/dev/null 2>&1; fi; true; } && " +
                 "systemctl restart riftgate && systemctl is-active riftgate && " +
                 "{ exec 9>&-; if [ -f /opt/riftgate/usage.py ]; then /usr/bin/python3 /opt/riftgate/usage.py tick >/dev/null 2>&1; fi; true; }";
             var r = Exec(ip, cmd, json + "\n" + homeUntilJson + "\n" + limitsJson + "\n", 90);
@@ -967,9 +1853,10 @@ WantedBy=multi-user.target
         // 今月の上限と友達の一覧（limits.json）をサーバーの通信量係に渡す（PC がオフの間も、サーバーだけで上限で止めるため）。
         // 通信量係がまだ無いサーバーでは、前と同じく Xray の数字を直接読む
         // requests：友達が自分で出した「出口を変えて」のお願い（友達の ID → (分, サーバーの時刻)）
-        public static Dictionary<string, long> QueryUsage(string ip, string backupJson, string limitsJson, out Dictionary<string, Tuple<int, long>> requests)
+        public static Dictionary<string, long> QueryUsage(string ip, string backupJson, string limitsJson, out Dictionary<string, Tuple<int, long>> requests, out Dictionary<string, List<Device>> devices)
         {
             requests = new Dictionary<string, Tuple<int, long>>();
+            devices = null;
             if (backupJson.Contains("\n") || limitsJson.Contains("\n")) throw new Exception(L.T("控えの形が正しくありません"));
             string D = CloudInit.Dir;
             var cmd = "umask 077 && IFS= read -r b && IFS= read -r l && " +
@@ -981,6 +1868,7 @@ WantedBy=multi-user.target
             var r = Exec(ip, cmd, backupJson + "\n" + limitsJson + "\n", 60);
             if (r.Item1 != 0) throw new Exception(L.T("通信量の読み取りに失敗しました: ") + r.Item2);
             requests = ParseRequests(r.Item2);
+            devices = ParseDevices(r.Item2);
             return ParseUsage(r.Item2);
         }
 
@@ -1046,6 +1934,14 @@ WantedBy=multi-user.target
             if (r.Item1 != 0 || !r.Item2.Contains("uploaded")) throw new Exception(L.T("友達用アプリを置けませんでした: ") + r.Item2);
         }
 
+        // 中国の IP の範囲（1 行 1 つの CIDR）を置く。通信量係が、デバイスの送り元の IP が中国かを決めるのに使う
+        public static void PlaceCnList(string ip, string list)
+        {
+            var cmd = "set -e; umask 077; head -c 4000000 > " + CloudInit.Dir + "/cn-ip.new; mv " + CloudInit.Dir + "/cn-ip.new " + CloudInit.Dir + "/cn-ip.txt; echo placed";
+            var r = Exec(ip, cmd, list, 120);
+            if (r.Item1 != 0 || !r.Item2.Contains("placed")) throw new Exception(r.Item2);
+        }
+
         // IP を変えたとき：友達ごとの新しいリンクと署名を、古いサーバーのお知らせ係に置く（お知らせ係は読むだけ）
         public static void PlaceMove(string ip, string json)
         {
@@ -1087,6 +1983,45 @@ WantedBy=multi-user.target
 
         public static readonly int[] FriendExitMinutes = { 0, 30, 60, 180, 1440 };
 
+        // サーバーが決めたデバイスの一覧（古いサーバーなら null）。形の正しいものだけ
+        public static Dictionary<string, List<Device>> ParseDevices(string text)
+        {
+            int i = text.IndexOf('{'), j = text.LastIndexOf('}');
+            if (i < 0 || j < i) return null;
+            Dictionary<string, object> o;
+            try { o = Json.Obj(text.Substring(i, j - i + 1)); } catch { return null; }
+            if (!o.TryGetValue("devices", out var dv) || !(dv is Dictionary<string, object> all)) return null;
+            var result = new Dictionary<string, List<Device>>();
+            foreach (var kv in all)
+            {
+                if (!Guid.TryParse(kv.Key, out var g) || g.ToString() != kv.Key || !(kv.Value is ArrayList list)) continue;
+                var ds = new List<Device>();
+                foreach (var e in list)
+                {
+                    if (!(e is Dictionary<string, object> d)) continue;
+                    string S(string k) => d.TryGetValue(k, out var x) ? x as string : null;
+                    // 日時は決まった形（UTC の yyyy-MM-ddTHH:mm:ssZ）だけ受け取る（おかしな長い文字を設定に溜めない）
+                    string When(string k) { var x = S(k); return x != null && System.Text.RegularExpressions.Regex.IsMatch(x, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$") ? x : ""; }
+                    long N(string k) => d.TryGetValue(k, out var x) && long.TryParse(x?.ToString(), out var v) && v >= 0 ? v : 0;
+                    string R = S("r"), W = S("rw"), M = S("um");
+                    var dev = new Device
+                    {
+                        Id = S("id"), Video = S("video"), Key = S("key"), Kind = S("kind"), Added = When("added"), Seen = When("seen"),
+                        Region = R != null && System.Text.RegularExpressions.Regex.IsMatch(R, "^(cn|other|none|[A-Z]{2})$") ? R : "",
+                        RegionWhy = Array.IndexOf(new[] { "host", "tz", "region", "lang", "net", "sim", "keep", "probe", "ip" }, W) >= 0 ? W : "",
+                        RegionAt = When("rt"),
+                        UsedBytes = N("used"), Rate = N("rate"),
+                        UsedMonth = M != null && System.Text.RegularExpressions.Regex.IsMatch(M, @"^\d{4}-\d{2}$") ? M : null,
+                        IpCountry = S("ipc") == "cn" || S("ipc") == "other" ? S("ipc") : "",
+                        IpCountryCode = CountryNames.IsCode(S("ipcc")) ? S("ipcc") : "",
+                    };
+                    if (Device.IsValid(dev) && ds.Count < 10) ds.Add(dev);
+                }
+                result[kv.Key] = ds;
+            }
+            return result;
+        }
+
         public static Dictionary<string, long> ParseUsage(string text)
         {
             var result = new Dictionary<string, long>();
@@ -1100,8 +2035,8 @@ WantedBy=multi-user.target
                 var parts = (st["name"] as string ?? "").Split(new[] { ">>>" }, StringSplitOptions.None);
                 if (parts.Length < 4 || parts[0] != "user" || parts[2] != "traffic") continue;
                 long v = st.ContainsKey("value") ? Convert.ToInt64(st["value"].ToString()) : 0;
-                // ゲームの動画用の ID（"v:" + 友達の ID）の分は、その友達の分として数える
-                var owner = parts[1].StartsWith(Friend.VideoPrefix) ? parts[1].Substring(Friend.VideoPrefix.Length) : parts[1];
+                // 動画用の ID（"v:" + 友達）・デバイスごとの ID（"d:" + デバイス + ":" + 友達）の分は、その友達の分として数える
+                var owner = parts[1].Length > 36 && Guid.TryParse(parts[1].Substring(parts[1].Length - 36), out _) ? parts[1].Substring(parts[1].Length - 36) : parts[1];
                 result[owner] = (result.TryGetValue(owner, out var cur) ? cur : 0) + v;
             }
             return result;
@@ -1109,6 +2044,76 @@ WantedBy=multi-user.target
 
         static Tuple<int, string> Run(string exe, string args, string stdin, int timeoutSec) =>
             RunBytes(exe, args, stdin == null ? null : new UTF8Encoding(false).GetBytes(stdin.Replace("\r\n", "\n")), timeoutSec);
+
+        // サーバーの返事は大きくても数百 KB。乗っ取られたサーバーが大きな返事でこの PC のメモリを使い切れないよう、8 MB で打ち切る（失敗として扱う）
+        const int MaxOutputChars = 8 * 1024 * 1024;
+        static string ReadCapped(System.IO.StreamReader r, Process p)
+        {
+            var sb = new StringBuilder();
+            var buf = new char[16384];
+            int n;
+            while ((n = r.Read(buf, 0, buf.Length)) > 0)
+            {
+                if (sb.Length + n > MaxOutputChars) { try { p.Kill(); } catch { } break; }
+                sb.Append(buf, 0, n);
+            }
+            return sb.ToString();
+        }
+
+        // 今の速さ：サーバーの中継（Xray）の通信量の数字を、2 秒ごとに 1 行（JSON）で出し続ける。
+        // 数字は読むだけで 0 に戻さない（月の通信量は、今までどおり通信量係が数える）。root ではなく SSH のユーザーで動かす。
+        // 接続が切れたら（書けなくなったら）止まる。念のため 30 分で必ず止まる（PC がつなぎ直す）
+        public static readonly string LiveScript =
+            "import json, subprocess, time\n" +
+            "end = time.time() + 1800\n" +
+            "while time.time() < end:\n" +
+            "    s = {}\n" +
+            "    try:\n" +
+            "        r = subprocess.run(['/opt/riftgate/xray', 'api', 'statsquery', '--server=127.0.0.1:" + XrayConfig.ApiPort + "', '-pattern', 'user'], capture_output=True, text=True, timeout=10)\n" +
+            "        o = json.loads(r.stdout[r.stdout.index('{'):]) if r.returncode == 0 else {}\n" +
+            "        for x in o.get('stat') or []:\n" +
+            "            p = str(x.get('name', '')).split('>>>')\n" +
+            "            if len(p) >= 4 and p[0] == 'user' and p[2] == 'traffic':\n" +
+            "                s[p[1]] = s.get(p[1], 0) + int(x.get('value', 0) or 0)\n" +
+            "    except Exception:\n" +
+            "        s = None\n" +
+            "    if s is not None:\n" +
+            "        try:\n" +
+            "            print(json.dumps({'t': time.time(), 's': s}, separators=(',', ':')), flush=True)\n" +
+            "        except Exception:\n" +
+            "            break\n" +
+            "    time.sleep(2)\n";
+
+        // 長く動くコマンドの出力を 1 行ずつ受け取る（今の速さ用）。started で ssh のプロセスを渡す（止めるときは Kill する）。
+        // 1 行は 256 KB まで（それより長い行は捨てる。乗っ取られたサーバーに、この PC のメモリを使い切られないように）
+        public static void Stream(string ip, string command, string stdin, Action<Process> started, Action<string> line)
+        {
+            var psi = new ProcessStartInfo(SshExe, Common(ip) + Quote(command))
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+                StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false),
+            };
+            using (var p = Process.Start(psi))
+            {
+                started(p);
+                var err = System.Threading.Tasks.Task.Run(() => ReadCapped(p.StandardError, p));   // 読み捨てる（詰まらないように）
+                if (stdin != null) { var b = new UTF8Encoding(false).GetBytes(stdin.Replace("\r\n", "\n")); p.StandardInput.BaseStream.Write(b, 0, b.Length); }
+                p.StandardInput.Close();
+                var r = p.StandardOutput;
+                var sb = new StringBuilder();
+                bool drop = false;
+                int c;
+                while ((c = r.Read()) >= 0)
+                {
+                    if (c == '\n') { if (!drop && sb.Length > 0) line(sb.ToString()); sb.Clear(); drop = false; }
+                    else if (drop) continue;
+                    else if (sb.Length < 256 * 1024) sb.Append((char)c);
+                    else { sb.Clear(); drop = true; }
+                }
+                p.WaitForExit(5000);
+            }
+        }
 
         static Tuple<int, string> RunBytes(string exe, string args, byte[] stdin, int timeoutSec)
         {
@@ -1121,8 +2126,8 @@ WantedBy=multi-user.target
             };
             using (var p = Process.Start(psi))
             {
-                var outTask = p.StandardOutput.ReadToEndAsync();
-                var errTask = p.StandardError.ReadToEndAsync();
+                var outTask = System.Threading.Tasks.Task.Run(() => ReadCapped(p.StandardOutput, p));
+                var errTask = System.Threading.Tasks.Task.Run(() => ReadCapped(p.StandardError, p));
                 if (stdin != null) p.StandardInput.BaseStream.Write(stdin, 0, stdin.Length);
                 p.StandardInput.Close();
                 if (!p.WaitForExit(timeoutSec * 1000)) { try { p.Kill(); } catch { } return Tuple.Create(-1, "タイムアウト"); }

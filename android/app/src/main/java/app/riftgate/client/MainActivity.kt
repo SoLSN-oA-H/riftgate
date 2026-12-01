@@ -1,0 +1,638 @@
+package app.riftgate.client
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+class MainActivity : Activity() {
+    private lateinit var prefs: Prefs
+    private val ui = Handler(Looper.getMainLooper())
+
+    private lateinit var status: TextView
+    private lateinit var detail: TextView
+    private lateinit var help: TextView
+    private lateinit var input: EditText
+    private lateinit var save: Button
+    private lateinit var scan: Button
+    private lateinit var pick: Button
+    private lateinit var node: TextView
+    private lateinit var usageLine: TextView
+    private lateinit var change: TextView
+    private lateinit var devicesLink: TextView
+    private lateinit var connect: Button
+    private lateinit var langBox: Spinner
+    private lateinit var version: TextView
+
+    private var state = "off"          // off / connecting / on / ng
+    private var notice: String? = null // つながらなかった理由
+    private var latency = 0
+    private var usage: Usage? = null
+    private var lastUsageAt = 0L
+
+    private val dark get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    private val green get() = if (dark) Color.rgb(90, 205, 140) else Color.rgb(30, 122, 72)
+    private val red get() = if (dark) Color.rgb(255, 115, 115) else Color.rgb(178, 34, 34)
+    private val orange get() = if (dark) Color.rgb(255, 175, 70) else Color.rgb(184, 86, 0)
+    private val gray get() = if (dark) Color.rgb(160, 160, 160) else Color.rgb(105, 105, 105)
+    private val link get() = if (dark) Color.rgb(110, 170, 255) else Color.rgb(0, 0, 238)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        L.lang = prefs.lang ?: L.default()
+        build()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        if (RiftVpnService.running) state = "on"
+        refresh()
+        ui.post(tick)
+        receive(intent)
+    }
+
+    // 画面を回したとき・タブレットで画面を分けたとき：並べ直す（ダークモードの切り替えは、Android が作り直す）
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val typed = if (::input.isInitialized) input.text.toString() else ""
+        build()
+        input.setText(typed)
+        refresh()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    // 「共有」や riftgate://… のリンクで渡されたリンクを受け取る。今と違うリンクなら、変えるか聞く
+    private fun receive(i: Intent?) {
+        val text = when (i?.action) {
+            Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> i.dataString
+            else -> null
+        } ?: return
+        setIntent(Intent())   // 画面を回したときなどに、もう一度受け取らないように
+        if (VlessLink.parse(text) == null) { notice = L.t("リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"); refresh(); return }
+        // ほかのアプリやウェブページから渡されたリンクは、初めてでも必ず聞く（知らないうちに別のサーバーに変えられないように）
+        val now = prefs.link
+        val nl = VlessLink.parse(text)!!
+        if (now != null && VlessLink.parse(now) == nl) return
+        AlertDialog.Builder(this)
+            .setMessage(L.t(if (now == null) "このリンクを使いますか？" else "このリンクに変えますか？") + "\n\n" + nl.name.ifEmpty { "—" } + "（" + maskHost(nl.host) + "）")
+            .setPositiveButton(L.t("はい")) { _, _ -> if (state != "off") disconnect(); useLink(text) }
+            .setNegativeButton(L.t("いいえ"), null)
+            .show()
+    }
+
+    private fun gotQr(text: String) {
+        if (VlessLink.parse(text) == null) { notice = L.t("リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"); refresh(); return }
+        useLink(text)
+    }
+
+    private fun useLink(text: String) {
+        prefs.link = text
+        notice = null; usage = null
+        refresh()
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacks(tick)
+        super.onDestroy()
+    }
+
+    // 1 秒ごとに表示を合わせる（通知から切られたときなど）。つないでいる間は 1 分ごとに使用量を読む
+    private val tick = object : Runnable {
+        override fun run() {
+            if (state == "on" && !RiftVpnService.running) state = "off"
+            if (state == "on" && System.currentTimeMillis() - lastUsageAt > 60_000) loadUsage()
+            refresh()
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun build() {
+        val pad = dp(24)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        fun text(size: Float, color: Int? = null, bold: Boolean = false) = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            color?.let { setTextColor(it) }
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+        status = text(26f, bold = true)
+        detail = text(15f, gray).apply { setPadding(0, dp(4), 0, dp(16)) }
+        help = text(15f)
+        input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 2; maxLines = 4
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }
+        save = Button(this).apply { setOnClickListener { saveLink() } }
+        // QR コード：カメラで読む・保存した画像（WeChat や QQ で受け取ったもの）から読む
+        scan = Button(this).apply { setOnClickListener { startActivityForResult(Intent(this@MainActivity, ScanActivity::class.java), 3) } }
+        pick = Button(this).apply {
+            setOnClickListener { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 4) }
+        }
+        node = text(15f, gray)
+        usageLine = text(15f, gray).apply { setPadding(0, dp(4), 0, 0) }
+        change = text(15f, link).apply {
+            setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener { prefs.link = null; if (state != "off") disconnect(); state = "off"; notice = null; usage = null; refresh() }
+        }
+        // このデバイスの登録を外す（登録したデバイスのときだけ出す）
+        devicesLink = text(15f, link).apply {
+            setPadding(0, dp(4), 0, dp(8))
+            setOnClickListener { if (!managing && state != "connecting") manageDevices() }
+        }
+        connect = Button(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(Color.WHITE)
+            minHeight = dp(64)
+            setOnClickListener { if (state == "on" || state == "connecting") disconnect() else startConnect() }
+        }
+        langBox = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, L.names)
+            setSelection(L.langs.indexOf(L.lang).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    val l = L.langs[pos]
+                    if (l != L.lang) { L.lang = l; prefs.lang = l; refresh() }
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        }
+        version = text(12f, gray).apply { text = "Riftgate " + packageManager.getPackageInfo(packageName, 0).versionName + " beta · Xray " + runCatching { xraylib.Xraylib.version() }.getOrDefault("?") }
+
+        col.addView(status); col.addView(detail)
+        col.addView(help); col.addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)); col.addView(save)
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(scan, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(pick, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(node); col.addView(usageLine); col.addView(change); col.addView(devicesLink)
+        col.addView(connect, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16); bottomMargin = dp(24) })
+        col.addView(langBox, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        col.addView(version, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+        val wide = resources.configuration.screenWidthDp >= 600
+        val frame = android.widget.FrameLayout(this).apply {
+            addView(col, android.widget.FrameLayout.LayoutParams(if (wide) dp(560) else MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+        }
+        val root = ScrollView(this).apply { addView(frame); isFillViewport = true }
+        // Android 15 以降は画面のいちばん上まで使うので、時計の欄・下のバーの分をあける
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            }
+            insets
+        }
+        setContentView(root)
+    }
+
+    private fun refresh() {
+        val l = VlessLink.parse(prefs.link)
+        val has = l != null
+        help.visibility = if (has) View.GONE else View.VISIBLE
+        input.visibility = help.visibility
+        save.visibility = help.visibility
+        (scan.parent as View).visibility = help.visibility
+        scan.text = L.t("QR コードを読み取る")
+        pick.text = L.t("画像から読み取る")
+        node.visibility = if (has) View.VISIBLE else View.GONE
+        change.visibility = node.visibility
+        help.text = L.t("友達からもらったリンクを貼ってください（riftgate:// で始まるもの）。")
+        save.text = L.t("貼り付けて保存")
+        change.text = L.t("リンクを変える")
+        devicesLink.text = if (managing) L.t("読み込んでいます…") else L.t("デバイスを管理…")
+        devicesLink.visibility = if (l != null && state != "connecting") View.VISIBLE else View.GONE
+        if (l != null) node.text = L.t("中継先：") + l.name.ifEmpty { "—" } + if (state == "on" && latency > 0) "　　" + L.t("速さ：") + latency + " ms" else ""
+        val u = usage
+        usageLine.visibility = if (has && u != null) View.VISIBLE else View.GONE
+        if (u != null) usageLine.text = L.t("今月の使用量：") + size(u.used) + " / " + size(u.cap) +
+            (u.updated?.let { String.format(L.t("（%s 時点）"), SimpleDateFormat("HH:mm", Locale.US).format(it)) } ?: "")
+        when (state) {
+            "connecting" -> set(L.t("● 接続中…"), orange, "")
+            "on" -> set(L.t("● 接続しています"), green, L.t("スマホの全部のアプリが中継を通ります。") +
+                if (prefs.lastPlace == "CN") "\n" + L.t("中国のサイトと、QQ・WeChat・支払いや買い物のアプリ（支付宝・淘宝・銀行など）は中継を通さず、そのままつながります。")
+                else if (prefs.lastPlace != "") "\n" + L.t("いる国のサイト（銀行など）は、そのまま直接つながります。") else "")
+            "ng" -> set(L.t("● つながりません"), red, notice ?: "")
+            else -> set(L.t("● 未接続"), gray, notice ?: if (has) L.t("ボタンを押すとつながります。") else "")
+        }
+        val on = state == "on" || state == "connecting"
+        connect.text = if (on) L.t("切断") else L.t("接続")
+        connect.isEnabled = has && state != "connecting" && !managing
+        connect.background = GradientDrawable().apply {
+            cornerRadius = dp(8).toFloat()
+            setColor(when {
+                !connect.isEnabled -> if (dark) Color.rgb(60, 60, 60) else Color.rgb(200, 200, 200)
+                on -> if (dark) Color.rgb(70, 70, 70) else Color.rgb(120, 120, 120)
+                else -> Color.rgb(0x1E, 0x88, 0x5A)
+            })
+        }
+    }
+
+    private fun set(title: String, color: Int, d: String) { status.text = title; status.setTextColor(color); detail.text = d }
+
+    private fun size(b: Long) = when {
+        b >= 100_000_000_000 -> String.format(Locale.US, "%.0f GB", b / 1e9)
+        b >= 1_000_000_000 -> String.format(Locale.US, "%.1f GB", b / 1e9)
+        else -> String.format(Locale.US, "%.0f MB", b / 1e6)
+    }
+
+    private fun saveLink() {
+        var t = input.text.toString().trim()
+        if (t.isEmpty()) t = (getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: "").trim()
+        if (VlessLink.parse(t) == null) { notice = L.t("リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"); refresh(); return }
+        input.setText("")
+        useLink(t)
+    }
+
+    // つなぐ：VPN の許可（初回だけ Android が聞く）→ 中継を始める → ネットに出られるか確かめる
+    private fun startConnect() {
+        val prep = VpnService.prepare(this)
+        if (prep != null) startActivityForResult(prep, 1) else begin()
+    }
+
+    @Deprecated("startActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 3) {   // カメラで読んだ QR
+            if (resultCode == RESULT_OK) data?.getStringExtra(ScanActivity.EXTRA_TEXT)?.let { gotQr(it) }
+            return
+        }
+        if (requestCode == 4) {   // 画像から読む QR
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) return
+            Thread {
+                val text = try {
+                    // 大きすぎる画像は縮めて読む（そのまま読むとメモリが足りずにアプリごと落ち、VPN も切れる）
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                    var sample = 1
+                    while (o.outWidth / sample > 4096 || o.outHeight / sample > 4096) sample *= 2
+                    if (o.outWidth <= 0 || o.outHeight <= 0) null
+                    else contentResolver.openInputStream(uri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                    }?.let { Qr.fromBitmap(it) }
+                } catch (e: Throwable) { null }
+                ui.post { if (text != null) gotQr(text) else { notice = L.t("QR コードが見つかりませんでした。"); refresh() } }
+            }.start()
+            return
+        }
+        if (requestCode != 1) return
+        if (resultCode == RESULT_OK) begin() else { state = "ng"; notice = L.t("VPN の許可がなかったので、つなげませんでした。"); refresh() }
+    }
+
+    private var reRegistered = false   // 断られたので登録し直した（続けて何度もしない）
+
+    // このデバイスの登録を確かめる。まだなら、招待の鍵（リンクの ID）でサーバーに頼み、このデバイス専用の ID をもらう。
+    // 登録できない（台数がいっぱい）ときは理由を返す。古いサーバー・返事が無いときは null（リンクの ID のままつなぐ）
+    private fun register(invite: VlessLink): String? {
+        if (prefs.deviceFor(invite.id) != null || prefs.unlimitedFor(invite.id)) return null
+        // 切ったばかりなら、中継（サービス）の Xray が止まりきるのを待つ（最大 5 秒）
+        val until = System.currentTimeMillis() + 5_000
+        while (RiftVpnService.xrayUp && System.currentTimeMillis() < until) Thread.sleep(100)
+        if (RiftVpnService.xrayUp) return null
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        try {
+            xraylib.Xraylib.start(XrayConfig.plain(invite, port), 0, xrayAssetDir(this).absolutePath)
+            val key = prefs.deviceKey()
+            var r = Net.activate(port, invite.id, key) ?: return null
+            if (r.unlimited) { prefs.setUnlimited(invite.id); return null }
+            if (r.full && r.devices.isNotEmpty()) {
+                // このリンクを使っているデバイスを見せ、使わなくなったデバイス（1 日使っていないもの）を選んで外してもらう
+                val pick = pickDeviceToRemove(r)
+                if (pick != null) {
+                    when (Net.kick(port, invite.id, key, pick)) {
+                        "ok" -> { android.util.Log.i("Riftgate", "register: removed an unused device"); r = Net.activate(port, invite.id, key) ?: r }
+                        "recent" -> return L.t("そのデバイスは 1 日以内に使われているので外せませんでした。")
+                    }
+                }
+            }
+            if (r.full) return L.f("このリンクで使えるデバイスの数（%d 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。", r.max)
+            if (r.id == null || r.video == null) return null
+            prefs.setDevice(invite.id, Prefs.Device(r.id!!, r.video!!, key))
+            android.util.Log.i("Riftgate", "this device is registered")
+            return null
+        } catch (e: Throwable) {
+            android.util.Log.w("Riftgate", "register: " + e.message)
+            return null
+        } finally {
+            try { xraylib.Xraylib.stop() } catch (e: Throwable) { }
+        }
+    }
+
+    private fun begin() {
+        val l = VlessLink.parse(prefs.link) ?: return
+        state = "connecting"; notice = null; refresh()
+        RiftVpnService.lastError = null
+        Thread {
+            val regError = register(l)
+            if (regError != null) {
+                ui.post { if (state == "connecting") { state = "ng"; notice = regError; refresh() } }
+                return@Thread
+            }
+            // 友達がいる国を決める（Google への試しに数秒かかることがあるので、下の 15 秒の待ち時間の前に）
+            seenIpc = prefs.lastIpc
+            seenIpcc = prefs.lastIpcc
+            val (place, rulesWhy) = Place.decide(this, prefs.region, prefs.lastPlace, seenIpc, seenIpcc)
+            android.util.Log.i("Riftgate", "rules: " + (if (place == "") "all via relay" else place) + " (" + rulesWhy + ")")
+            prefs.lastPlace = place
+            prefs.lastWhy = Place.code(rulesWhy)   // 知らせたかも「まだ」に戻る
+            if (state != "connecting") return@Thread   // 決めている間に切られた
+            RiftVpnService.start(this)
+            // 中継が動き始めるのを待つ（最大 15 秒）
+            val until = System.currentTimeMillis() + 15_000
+            while (!RiftVpnService.running && RiftVpnService.lastError == null && System.currentTimeMillis() < until) Thread.sleep(100)
+            val err = RiftVpnService.lastError
+            val ms = if (RiftVpnService.running) Net.test(RiftVpnService.httpPort) else -1
+            var why: String? = null
+            if (ms <= 0) {
+                RiftVpnService.stop(this)
+                val reach = Net.reach(l.host, l.port)
+                // 届くのに断られた：このデバイスが外された・台数の制限が付いたのかもしれない。登録し直して、1 回だけつなぎ直す
+                if (reach && !reRegistered && (prefs.deviceFor(l.id) != null || prefs.unlimitedFor(l.id))) {
+                    prefs.clearDevice(); prefs.setUnlimited(null)
+                    reRegistered = true
+                    ui.post { if (state == "connecting") { state = "off"; begin() } }
+                    return@Thread
+                }
+                why = if (err != null && !RiftVpnService.running) L.t("中継を始められませんでした：") + maskIps(err) else failText(reach)
+            } else reRegistered = false
+            ui.post {
+                if (state != "connecting") return@post   // 待っている間に切られた
+                if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0 } else { state = "ng"; notice = why }
+                refresh()
+            }
+        }.start()
+    }
+
+    // 画面に出すサーバーの IP は伏せる（スクショを送っても大丈夫なように。例：*.*.*.68）
+    private fun maskHost(h: String): String =
+        if (Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(h)) "*.*.*." + h.substringAfterLast('.') else "*" + h.takeLast(minOf(8, h.length / 2))
+    private fun maskIps(s: String): String = s.replace(Regex("\\b\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.(\\d{1,3})\\b"), "*.*.*.$1")
+
+    private var managing = false   // 「デバイスを管理」でサーバーと話している
+
+    // 台数がいっぱいのとき：このリンクを使っているデバイスを見せ、外すデバイスを選んでもらう（外せるのは 1 日使っていないデバイスだけ）。
+    // 裏の処理から呼ぶ（画面に聞いて、答えを待つ）。選ばなければ null
+    private fun pickDeviceToRemove(r: Net.Act): String? {
+        val now = r.now ?: Date()
+        fun ago(t: Date?): String {
+            if (t == null) return L.t("まだ使っていない")
+            val m = (now.time - t.time) / 60_000
+            return when {
+                m < 60 -> L.f("%d 分前", maxOf(1L, m))
+                m < 24 * 60 -> L.f("%d 時間前", m / 60)
+                else -> L.f("%d 日前", m / (24 * 60))
+            }
+        }
+        val items = r.devices.map { d ->
+            (if (d.kind == "android") "Android" else "Windows") + "　" + L.f("最後に使った：%s", ago(d.seen ?: d.added)) +
+                if (d.idle) "" else "　" + L.t("（1 日以内に使っているので外せません）")
+        }.toTypedArray()
+        val done = java.util.concurrent.CountDownLatch(1)
+        var answer: String? = null
+        ui.post {
+            var chosen = r.devices.indexOfFirst { it.idle }
+            var dlg: AlertDialog? = null
+            // 説明と一覧を本文に並べる（見出しに長い文を入れると途中で切れるため）
+            val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), 0) }
+            body.addView(TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                text = L.f("このリンクは、ほかのデバイスで使われています（上限 %d 台）。使わなくなったデバイスを選んで外すと、このデバイスで使えます。\n最後に使ってから 1 日たっていないデバイスは外せません。", r.max)
+            })
+            val group = android.widget.RadioGroup(this).apply { setPadding(0, dp(8), 0, 0) }
+            items.forEachIndexed { i, t ->
+                group.addView(android.widget.RadioButton(this).apply {
+                    id = View.generateViewId(); text = t; isEnabled = r.devices[i].idle; isChecked = i == chosen
+                    setOnClickListener { chosen = i; dlg?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = true }
+                })
+            }
+            body.addView(group)
+            dlg = AlertDialog.Builder(this)
+                .setView(ScrollView(this).apply { addView(body) })
+                .setPositiveButton(L.t("外してこのデバイスで使う")) { _, _ -> if (chosen >= 0 && r.devices[chosen].idle) answer = r.devices[chosen].h }
+                .setNegativeButton(L.t("キャンセル"), null)
+                .setOnDismissListener { done.countDown() }
+                .create()
+            dlg.show()
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = chosen >= 0
+        }
+        done.await(10, java.util.concurrent.TimeUnit.MINUTES)
+        return answer
+    }
+
+    // サーバーと話す：つないでいればその中継で、つないでいなければ一時的に中継を動かして（招待の鍵でもお知らせ係には届く）。裏の処理から呼ぶ
+    private fun <T> viaInfo(l: VlessLink, f: (Int) -> T?): T? {
+        if (RiftVpnService.running && RiftVpnService.httpPort > 0) return f(RiftVpnService.httpPort)
+        val until = System.currentTimeMillis() + 5_000
+        while (RiftVpnService.xrayUp && System.currentTimeMillis() < until) Thread.sleep(100)
+        if (RiftVpnService.xrayUp) return null
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        return try {
+            xraylib.Xraylib.start(XrayConfig.plain(l, port), 0, xrayAssetDir(this).absolutePath)
+            f(port)
+        } catch (e: Throwable) {
+            android.util.Log.w("Riftgate", "devices: " + e.message)
+            null
+        } finally {
+            try { xraylib.Xraylib.stop() } catch (e: Throwable) { }
+        }
+    }
+
+    private fun handleOf(id: String) =
+        java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }.substring(0, 12)
+
+    // デバイスを管理：このリンクを使っているデバイスの一覧を見せ、登録を外せる（このデバイスはいつでも、ほかは 1 日使っていないものだけ）
+    private fun manageDevices(message: String? = null) {
+        val l = VlessLink.parse(prefs.link) ?: return
+        managing = true; refresh()
+        Thread {
+            val u = viaInfo(l) { Net.usage(it, l.id) }
+            ui.post { managing = false; refresh(); showDevices(l, u, message) }
+        }.start()
+    }
+
+    private fun showDevices(l: VlessLink, u: Usage?, message: String?) {
+        if (isFinishing) return
+        val ds = u?.devices
+        val mine = prefs.deviceFor(l.id)?.let { handleOf(it.id) }
+        val now = u?.now ?: Date()
+        fun ago(t: Date?): String {
+            if (t == null) return L.t("まだ使っていない")
+            val m = (now.time - t.time) / 60_000
+            return when {
+                m < 60 -> L.f("%d 分前", maxOf(1L, m))
+                m < 24 * 60 -> L.f("%d 時間前", m / 60)
+                else -> L.f("%d 日前", m / (24 * 60))
+            }
+        }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), 0) }
+        fun line(t: String, size: Float, c: Int? = null) = TextView(this).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, size); text = t; c?.let { setTextColor(it) } }
+        if (message != null) body.addView(line(message, 15f).apply { setPadding(0, 0, 0, dp(12)) })
+        var chosen = -1
+        var dlg: AlertDialog? = null
+        if (ds == null) {
+            body.addView(line(L.t("一覧を読めませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。"), 15f))
+        } else {
+            body.addView(line(if (u.max > 0) L.f("このリンクで使っているデバイス（上限 %d 台）", u.max) else L.t("このリンクで使っているデバイス（制限なし）"), 16f))
+            val group = android.widget.RadioGroup(this).apply { setPadding(0, dp(8), 0, dp(8)) }
+            ds.forEachIndexed { i, d ->
+                val can = d.h == mine || d.idle
+                group.addView(android.widget.RadioButton(this).apply {
+                    id = View.generateViewId()
+                    text = (if (d.kind == "android") "Android" else "Windows") + (if (d.h == mine) L.t("（このデバイス）") else "") + "　" +
+                        L.f("最後に使った：%s", ago(d.seen ?: d.added)) + if (can) "" else "　" + L.t("（外せません）")
+                    isEnabled = can
+                    setOnClickListener { chosen = i; dlg?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = true }
+                })
+            }
+            if (ds.isEmpty()) body.addView(line(L.t("（まだありません）"), 15f, gray))
+            body.addView(group)
+            body.addView(line(L.t("このデバイスはいつでも外せます。ほかのデバイスは、最後に使ってから 1 日たったものだけ外せます（なくしたデバイスなど）。"), 13f, gray))
+        }
+        val b = AlertDialog.Builder(this).setTitle(L.t("デバイスを管理…").trimEnd('…')).setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(L.t("閉じる"), null)
+        if (ds != null) b.setPositiveButton(L.t("選んだデバイスの登録を外す")) { _, _ -> if (chosen >= 0) confirmRemove(l, ds[chosen], ds[chosen].h == mine) }
+        dlg = b.create()
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+    }
+
+    private fun confirmRemove(l: VlessLink, d: Net.Dev, self: Boolean) {
+        AlertDialog.Builder(this)
+            .setMessage(L.t(if (self) "このデバイスの登録を外しますか？\n\n外すと、このデバイスではつながらなくなり、空いた分をほかのデバイスで使えます（このデバイスでまた「接続」を押すと、空きがあれば登録し直します）。"
+                            else "選んだデバイスの登録を外しますか？\n\n外したデバイスはつながらなくなり、空いた分をほかのデバイスで使えます。"))
+            .setPositiveButton(L.t("はい")) { _, _ -> removeDevice(l, d, self) }
+            .setNegativeButton(L.t("いいえ"), null)
+            .show()
+    }
+
+    // 登録を外す。このデバイスなら、先に切ってから（外すとつながらなくなるため）
+    private fun removeDevice(l: VlessLink, d: Net.Dev, self: Boolean) {
+        val dev = prefs.deviceFor(l.id)
+        if (self && state != "off" && state != "ng") disconnect()
+        managing = true; refresh()
+        val key = prefs.deviceKey()
+        Thread {
+            val result = viaInfo(l) { p -> if (self) (if (dev != null && Net.deactivate(p, l.id, dev.key)) "ok" else null) else Net.kick(p, l.id, key, d.h) }
+            if (result == "ok" && self) { prefs.clearDevice(); android.util.Log.i("Riftgate", "this device is unregistered") }
+            val msg = when (result) {
+                "ok" -> L.t(if (self) "このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。" else "選んだデバイスの登録を外しました。")
+                "recent" -> L.t("そのデバイスは 1 日以内に使われているので外せませんでした。")
+                else -> L.t("登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。")
+            }
+            ui.post {
+                managing = false
+                if (result == "ok" && self) state = "off"
+                refresh()
+                manageDevices(msg)
+            }
+        }.start()
+    }
+
+    private fun failText(reach: Boolean): String {
+        if (!reach) return L.t("サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。")
+        val month = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
+        val overCap = prefs.lastMonth == month && prefs.lastCap > 0 && prefs.lastUsed >= prefs.lastCap
+        return if (overCap) L.t("サーバーには届きましたが、断られました。今月の上限に達したのかもしれません（来月に戻ります）。")
+        else L.t("サーバーには届きましたが、断られました。リンクが古いのかもしれません。新しいリンクを友達にもらってください。")
+    }
+
+    private fun disconnect() {
+        RiftVpnService.stop(this)
+        state = "off"; latency = 0
+        refresh()
+    }
+
+    // 今のつながりの決まりを決めたときに使った（またはそのあと確かめた）、サーバーの IP の判定
+    @Volatile private var seenIpc: String? = null
+    @Volatile private var seenIpcc: String? = null
+
+    private fun loadUsage() {
+        lastUsageAt = System.currentTimeMillis()
+        val l = VlessLink.parse(prefs.link) ?: return
+        val port = RiftVpnService.httpPort
+        Thread {
+            val u = Net.usage(port, l.id) ?: return@Thread
+            // 国の判定をまだ知らせていなければ、使用量を読むついでに知らせる（届かなければ次に読むときにもう一度）
+            val dev = prefs.deviceFor(l.id)
+            val place = prefs.lastPlace
+            val reported = dev != null && !prefs.reported && state == "on" && Net.report(port, l.id, dev.key, place, prefs.lastWhy)
+            if (reported) prefs.reported = true
+            // その国の IP の範囲を受け取る（無い・古い）。無かったのを受け取れたら、つなぎ直して使う
+            var ipsNew = false
+            if (CountryIps.needed(place) && CountryIps.stale(this, place)) {
+                val had = CountryIps.load(this, place) != null
+                Net.countryIps(port, l.id, place)?.let { CountryIps.save(this, place, it); ipsNew = !had; android.util.Log.i("Riftgate", "country list updated: $place") }
+            }
+            // サーバーが送り元の IP で国を決めた：今の決まりを決めたときと違えば決め直し、違えばつなぎ直す（このアプリの通信は VPN の外なので、直接の試しができる）
+            val myH = dev?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it.id.toByteArray()).joinToString("") { b -> "%02x".format(b) }.take(12) }
+            val me = u.devices?.firstOrNull { it.h == myH }
+            val ipc = me?.ipc; val ipcc = me?.ipcc
+            var ipChanged = ipsNew
+            if (ipc != null && (ipc != seenIpc || ipcc != seenIpcc)) {
+                seenIpc = ipc; seenIpcc = ipcc
+                if (ipc != prefs.lastIpc) prefs.lastIpc = ipc
+                if (ipcc != prefs.lastIpcc) prefs.lastIpcc = ipcc
+                val (want, w) = Place.decide(this, prefs.region, place, ipc, ipcc)
+                android.util.Log.i("Riftgate", "ip country: " + ipc + (if (ipcc != null) " $ipcc" else "") + " -> rules " + (if (want == "") "all via relay" else want) + " (" + w + ")")
+                if (want != place) ipChanged = true
+            }
+            val month = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
+            prefs.lastUsed = u.used; prefs.lastCap = u.cap; prefs.lastMonth = month
+            // ホストが「友達がいる国」を変えた：つないでいれば、つなぎ直して新しい決まりにする
+            val newRegion = u.region != null && u.region != (prefs.region ?: "auto")
+            if (newRegion) { prefs.region = if (u.region == "auto") null else u.region; android.util.Log.i("Riftgate", "region updated: " + u.region) }
+            // 国が決まり、今の決まりと同じなら、つなぎ直さない（全部の通信が一瞬切れるため）
+            val changed = ipChanged || (newRegion && (u.region == "auto" || (if (u.region == "none") "" else u.region) != place))
+            ui.post {
+                usage = u
+                // 知らせた直後：サーバーはすぐ送り元の IP で国を決めるので、4 秒後と 12 秒後に読み直して確かめる
+                if (reported) for (ms in longArrayOf(4000, 12000)) ui.postDelayed({ if (state == "on") loadUsage() }, ms)
+                if (changed && state == "on") {
+                    RiftVpnService.stop(this); state = "connecting"; latency = 0; refresh()
+                    // 前の VPN が止まってから（止まる前の「動いている」を新しいつながりと取り違えないように）
+                    Thread {
+                        val until = System.currentTimeMillis() + 5000
+                        while (RiftVpnService.running && System.currentTimeMillis() < until) Thread.sleep(100)
+                        ui.post { if (state == "connecting") { state = "off"; begin() } }
+                    }.start()
+                    return@post
+                }
+                refresh()
+            }
+        }.start()
+    }
+}

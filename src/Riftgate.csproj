@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.2.5</Version>
+    <Version>1.3.0</Version>
     <Product>Riftgate</Product>
     <!-- 公開する exe に、作った PC のパス（ユーザー名を含む）が入らないように -->
     <DebugType>none</DebugType>
@@ -33,6 +33,7 @@
   <ItemGroup>
     <!-- xray.exe (Windows) は build.ps1 が vendor\ に用意する -->
     <EmbeddedResource Include="..\vendor\xray\xray.exe" LogicalName="Riftgate.xray.exe" />
+    <EmbeddedResource Include="..\vendor\xray\geoip.dat" LogicalName="Riftgate.geoip.dat" />
     <!-- QRCoder.dll を exe に埋め込み、実行時に読み込む（exe 1 つで配るため） -->
     <EmbeddedResource Include="$(NuGetPackageRoot)qrcoder\1.6.0\lib\net40\QRCoder.dll" LogicalName="Riftgate.lib.QRCoder.dll" />
     <!-- 友達用アプリ（先に build.ps1 が作る）。サーバーに置いて、友達のアプリの「アップデート」から配る -->

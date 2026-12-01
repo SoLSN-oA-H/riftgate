@@ -44,6 +44,10 @@ namespace Riftgate
         readonly LinkLabel lnkHome = new LinkLabel();   // 家から出すサイトとアプリを決める
         AppUpdate.Release newer;   // GitHub にある、この版より新しい版（無ければ null）
         readonly Button btnSupport = new Button();   // 作者への支援のリンク
+        // 画面を分ける：友達ごとの操作は「管理…」の画面、サーバーの操作は「サーバーの管理」、アプリ全体の設定は「設定」にまとめる
+        readonly Button btnManage = new Button(), btnSrvMenu = new Button();
+        Button btnTheme;                       // 画面の明るさ（1 回押すだけなので、下の段にそのまま出す）
+        FriendManageForm manage;   // 開いている「友達の管理」の画面
         const string SupportKofi = "https://ko-fi.com/SoL5noAH";
         const string SupportAfdian = "https://afdian.com/a/SoL5noAH";
 
@@ -65,7 +69,7 @@ namespace Riftgate
             AutoScaleDimensions = new SizeF(96f, 96f);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            ClientSize = new Size(580, 694);
+            ClientSize = new Size(806, 694);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             Theme.SetMode(S.ThemeMode);
@@ -85,6 +89,25 @@ namespace Riftgate
             usageTimer.Start();
             requestTimer.Tick += (s, e) => CheckRequests();
             requestTimer.Start();
+            // 今の速さ：画面を開いている間（デバイスの一覧を開いている間も）だけ、サーバーの数字を 2 秒ごとに受け取る
+            relay.LiveUpdated += () => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)UpdateSpeeds); } catch (InvalidOperationException) { } };
+            liveTimer.Tick += (s, e) => relay.Live(S.Current != null && ((Visible && WindowState != FormWindowState.Minimized) || devicesOpen));
+            liveTimer.Start();
+        }
+
+        readonly System.Windows.Forms.Timer liveTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        bool devicesOpen;
+
+        // 速さの欄だけ書き換える（一覧を作り直さないので、選んだ行やスクロールはそのまま）
+        void UpdateSpeeds()
+        {
+            if (IsDisposed || lvFriends.Items.Count != S.Friends.Count) return;
+            for (int i = 0; i < S.Friends.Count; i++)
+            {
+                var it = lvFriends.Items[i];
+                var text = SpeedText(S.Friends[i]);
+                if (it.SubItems.Count > 3 && it.SubItems[3].Text != text) it.SubItems[3].Text = text;
+            }
         }
 
         // 友達ごとの通信量を読む（上限を超えた友達はここで自動的に止まる）
@@ -124,14 +147,14 @@ namespace Riftgate
         void Build()
         {
             lblStatus.SetBounds(20, 16, 288, 32);
-            lblDetail.SetBounds(22, 50, 540, 40);
+            lblDetail.SetBounds(22, 50, 766, 40);
             lblDetail.ForeColor = Color.DimGray;
             lblDetail.UseCompatibleTextRendering = true; // スペースの無い日本語・中国語も折り返す
             // 右上：支援のリンク（押すとメニュー。決まったページをブラウザで開くだけ）
-            btnSupport.SetBounds(414, 16, 150, 30);
+            btnSupport.SetBounds(640, 16, 150, 30);
             btnSupport.Click += (s, e) => SupportMenu().Show(btnSupport, new Point(0, btnSupport.Height));
             // 右上：言語（変えるとアプリを起動し直す。友達の接続はサーバーだけで動くので、そのまま）
-            cboLang.SetBounds(312, 18, 96, 28);
+            cboLang.SetBounds(538, 18, 96, 28);
             cboLang.Font = new Font("Segoe UI", 9.5f);
             cboLang.Items.AddRange(L.LangNames);
             cboLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Langs, L.Lang));
@@ -139,11 +162,11 @@ namespace Riftgate
             Controls.AddRange(new Control[] { lblStatus, lblDetail, cboLang, btnSupport });
 
             // サーバー
-            grpServer.SetBounds(16, 96, 548, 160);
+            grpServer.SetBounds(16, 96, 774, 160);
             Controls.Add(grpServer);
 
-            pnlKey.SetBounds(10, 24, 528, 128);
-            lblKeyHelp.SetBounds(0, 0, 528, 44);
+            pnlKey.SetBounds(10, 24, 754, 128);
+            lblKeyHelp.SetBounds(0, 0, 754, 44);
             lblKeyHelp.UseCompatibleTextRendering = true;
             lnkVultr.SetBounds(0, 46, 468, 22);
             lnkVultr.LinkClicked += (s, e) => Open("https://my.vultr.com/settings/#settingsapi");
@@ -151,14 +174,15 @@ namespace Riftgate
             txtKey.UseSystemPasswordChar = true;
             btnSaveKey.SetBounds(368, 74, 100, 32);
             btnSaveKey.Click += (s, e) => SaveKey();
-            lnkManual.SetBounds(0, 108, 528, 22);
+            lnkManual.SetBounds(0, 108, 754, 22);
             lnkManual.Click += (s, e) => { if (S.RecoveryPending) RecoverManual(); else UseManual(); };
             pnlKey.Controls.AddRange(new Control[] { lblKeyHelp, lnkVultr, txtKey, btnSaveKey, lnkManual });
 
-            pnlSrv.SetBounds(10, 24, 528, 128);
-            lblSrv.SetBounds(0, 0, 440, 48);
-            lnkShowIp.SetBounds(440, 0, 88, 22);
-            lnkShowIp.TextAlign = ContentAlignment.TopRight;
+            pnlSrv.SetBounds(10, 24, 754, 128);
+            lblSrv.SetBounds(0, 0, 754, 48);
+            // よく使う：IP を表示（スクショに写さないため、ふだんは隠す）・IP を変える（Vultr）。たまに使う：サーバーの管理のメニュー
+            lnkShowIp.SetBounds(0, 58, 200, 22);
+            btnSrvMenu.Click += (s, e) => ServerMenu().Show(btnSrvMenu, new Point(0, btnSrvMenu.Height));
             lnkShowIp.LinkClicked += (s, e) => { showIp = !showIp; RefreshUi(); };
             lblSrv.UseCompatibleTextRendering = true;
             cboPlace.SetBounds(0, 60, 250, 30);
@@ -174,70 +198,74 @@ namespace Riftgate
             btnDelete.Click += (s, e) => DeleteServer();
             lnkChangeKey.SetBounds(0, 102, 200, 22);
             lnkChangeKey.LinkClicked += (s, e) => { S.ApiKey = null; S.Save(); RefreshUi(); };
-            lnkManual2.SetBounds(220, 102, 308, 22);
+            lnkManual2.SetBounds(446, 102, 308, 22);
             lnkManual2.TextAlign = ContentAlignment.TopRight;
             lnkManual2.LinkClicked += (s, e) => UseManual();
-            lnkPlan.SetBounds(220, 102, 308, 22);
+            lnkPlan.SetBounds(446, 102, 308, 22);
             lnkPlan.TextAlign = ContentAlignment.TopRight;
             lnkPlan.LinkClicked += (s, e) => ChangePlan();
-            pnlSrv.Controls.AddRange(new Control[] { lblSrv, lnkShowIp, cboPlace, btnCreate, btnRotate, btnDelete, lnkChangeKey, lnkManual2, lnkPlan });
+            pnlSrv.Controls.AddRange(new Control[] { lblSrv, lnkShowIp, btnRotate, btnSrvMenu, cboPlace, btnCreate, lnkChangeKey, lnkManual2 });
             grpServer.Controls.AddRange(new Control[] { pnlKey, pnlSrv });
 
             // 友達
-            grpFriends.SetBounds(16, 266, 548, 364);
+            grpFriends.SetBounds(16, 266, 774, 364);
             Controls.Add(grpFriends);
-            lvFriends.SetBounds(12, 26, 524, 150);
+            lvFriends.SetBounds(12, 26, 750, 150);
             lvFriends.View = View.Details;
             lvFriends.FullRowSelect = true;
             lvFriends.MultiSelect = true;   // 上限と削除は、選んだ全員にまとめて
             lvFriends.HideSelection = false;
             lvFriends.HeaderStyle = ColumnHeaderStyle.Nonclickable;
             // 幅は、出る文の一番長いもの（「11/28 使用」「動画:家 24時間」「1350 GB / 1350 GB*」など）が切れないように測って決めた
-            lvFriends.Columns.Add(L.T("名前"), 70);
+            lvFriends.Columns.Add(L.T("名前"), 84);
             lvFriends.Columns.Add(L.T("状態"), 94);
+            lvFriends.Columns.Add(L.T("国"), 124);   // 友達のデバイスが知らせた国の判定（デバイスの一覧と同じもの）
+            lvFriends.Columns.Add(L.T("今の速さ"), 100);   // 画面を開いている間は 2 秒ごと（閉じていれば前回の確認からの平均）
             lvFriends.Columns.Add(L.T("出口"), 116);
             lvFriends.Columns.Add(L.T("今日"), 72, HorizontalAlignment.Right);
             lvFriends.Columns.Add(L.T("今月 / 上限"), 150, HorizontalAlignment.Right);
-            lvFriends.DoubleClick += (s, e) => ShowFriend();
+            lvFriends.DoubleClick += (s, e) => OpenManage();
             lvFriends.SelectedIndexChanged += (s, e) => RefreshButtons();
             // Ctrl + A で全員を選ぶ（Ctrl・Shift を押しながらクリックでも複数選べる）
             lvFriends.KeyDown += (s, e) => { if (e.Control && e.KeyCode == Keys.A) { foreach (ListViewItem it in lvFriends.Items) it.Selected = true; e.SuppressKeyPress = true; } };
-            btnAdd.SetBounds(12, 184, 127, 36);
+            btnAdd.SetBounds(12, 184, 160, 36);
             btnAdd.Click += (s, e) => AddFriend();
+            // 選んだ友達の管理（名前・リンクと QR・上限・出口・デバイス・削除）。何人か選んでも開ける。ダブルクリックでも開く
+            btnManage.SetBounds(180, 184, 160, 36);
+            btnManage.Click += (s, e) => OpenManage();
             btnQr.SetBounds(144, 184, 127, 36);
             btnExit.SetBounds(276, 184, 127, 36);
             btnExit.Click += (s, e) => ExitMenu().Show(btnExit, new Point(0, btnExit.Height));
             btnQr.Click += (s, e) => ShowFriend();
-            btnRemove.SetBounds(408, 184, 128, 36);
+            btnRemove.SetBounds(634, 184, 128, 36);
             btnRemove.Click += (s, e) => RemoveFriend();
-            lnkCap.SetBounds(12, 224, 300, 22);
-            lnkHome.SetBounds(316, 224, 220, 22);
-            lnkHome.TextAlign = ContentAlignment.TopRight;
+            // 友達全員に効く設定：1 人あたりの容量・家から出すサイトとアプリ（並べる場所は LayoutMain で文の長さに合わせる）
+            lnkDefCap.AutoSize = true;
+            lnkHome.AutoSize = true;
             lnkHome.LinkClicked += (s, e) => EditHomeLists();
             lnkCap.LinkClicked += (s, e) => ChangeCap();
             // 手で上限を決めていない友達の、1 人あたりの容量（決めなければ枠を人数で割る）
-            lnkDefCap.SetBounds(12, 246, 300, 22);
             lnkDefCap.LinkClicked += (s, e) => ChangeDefaultCap();
 
-            lblCap.SetBounds(12, 270, 526, 88);   // 枠を超えたときの警告も入るように 5 行分
+            lblCap.SetBounds(12, 228, 752, 88);   // 枠を超えたときの警告も入るように 5 行分
             lblCap.ForeColor = Color.DimGray;
             lblCap.UseCompatibleTextRendering = true;
-            grpFriends.Controls.AddRange(new Control[] { lvFriends, btnAdd, btnQr, btnExit, btnRemove, lnkCap, lnkDefCap, lnkHome, lblCap });
+            grpFriends.Controls.AddRange(new Control[] { lvFriends, btnAdd, btnManage, lblCap });
 
             // 下
             chkAuto.SetBounds(20, 646, 236, 28);
+            // フォルダを移した・名前を変えたときも自動で起動するよう、登録してある場所を今の場所に書き直す
+            // （Riftgate.exe として動いているときだけ。ほかのプログラムから読み込まれたときに、その場所を登録しないように）
+            if (AutoStart && System.Reflection.Assembly.GetEntryAssembly() == typeof(MainForm).Assembly) { try { AutoStart = true; } catch { } }
             chkAuto.Checked = AutoStart;
             chkAuto.CheckedChanged += (s, e) => AutoStart = chkAuto.Checked;
             btnTest.SetBounds(360, 642, 110, 34);
             btnTest.Click += (s, e) => RunTest(true);
-            btnLog.SetBounds(478, 642, 48, 34);
             // 画面の明るさ（左クリック：明るい ↔ 暗い、右クリック：Windows に合わせる）
-            var btnTheme = Theme.ToggleButton(L.T, m => { S.ThemeMode = m; S.Save(); });
-            btnTheme.SetBounds(530, 642, 34, 34);
+            btnTheme = Theme.ToggleButton(L.T, m => { S.ThemeMode = m; S.Save(); });
             Controls.Add(btnTheme);
             btnLog.Click += (s, e) => Open(Paths.LogFile);
-            // アップデート：GitHub の Releases で新しい版を確かめる（あればダウンロードのページを開く）
-            btnUpdate.SetBounds(262, 642, 92, 34);
+            // アップデート：GitHub の Releases で新しい版を確かめる（新しい版があれば太字）
             btnUpdate.Click += (s, e) => CheckUpdate(true);
             Controls.AddRange(new Control[] { chkAuto, btnUpdate, btnTest, btnLog });
         }
@@ -272,21 +300,32 @@ namespace Riftgate
             btnTest.Text = L.T("接続テスト");
             btnLog.Text = L.T("ログ");
             btnUpdate.Text = L.T("アップデート");
+            btnManage.Text = L.T("管理…");
+            btnSrvMenu.Text = L.T("サーバーの管理") + " ▾";
             btnUpdate.Font = new Font(L.FontName, 10f, newer != null ? FontStyle.Bold : FontStyle.Regular);
-            string[] cols = { "名前", "状態", "出口", "今日", "今月 / 上限" };
+            string[] cols = { "名前", "状態", "国", "今の速さ", "出口", "今日", "今月 / 上限" };
             for (int i = 0; i < cols.Length && i < lvFriends.Columns.Count; i++) lvFriends.Columns[i].Text = L.T(cols[i]);
             // 友達を右クリックしたときのメニュー
             var menu = new ContextMenuStrip();
+            var miManage = menu.Items.Add(L.T("管理…"), null, (s, e) => OpenManage());
+            menu.Items.Add(new ToolStripSeparator());
             var miQr = menu.Items.Add(L.T("QR コード"), null, (s, e) => ShowFriend());
             menu.Items.Add(L.T("上限を変える…"), null, (s, e) => ChangeCap());
             var miRename = menu.Items.Add(L.T("名前を変える…"), null, (s, e) => RenameFriend());
+            var miDevices = menu.Items.Add("", null, (s, e) => ManageDevices());
             menu.Items.Add(L.T("削除"), null, (s, e) => RemoveFriend());
             menu.Opening += (s, e) =>
             {
                 if (SelIndex < 0 || busy || polling) { e.Cancel = true; return; }
                 // QR コードと名前は 1 人ずつ
                 miQr.Enabled = SelCount == 1 && S.Current != null;
+                miManage.Enabled = SelCount >= 1;
                 miRename.Enabled = SelCount == 1;
+                // デバイス（登録した数 / 使える数）。1 人ずつ
+                miDevices.Enabled = SelCount == 1;
+                var f0 = SelIndex >= 0 && SelIndex < S.Friends.Count ? S.Friends[SelIndex] : null;
+                int mx = f0 == null ? Settings.DefaultMaxDevices : Settings.MaxDevicesOf(f0);
+                miDevices.Text = f0 == null ? L.T("デバイス…") : mx == 0 ? L.T("デバイス（制限なし）…") : L.F("デバイス（{0} / {1} 台）…", Settings.DevicesOf(f0).Count(), mx);
             };
             var oldMenu = lvFriends.ContextMenuStrip; lvFriends.ContextMenuStrip = menu; oldMenu?.Dispose();
             // 右下のアイコンのメニュー
@@ -358,11 +397,12 @@ namespace Riftgate
             pnlSrv.Visible = showSrv;
             btnCreate.Visible = cboPlace.Visible = S.Current == null;
             lnkManual2.Visible = S.Current == null;
-            lnkPlan.Visible = manual;   // Vultr はプランで決まるので、自分で用意したサーバーのときだけ変えられる
-            lnkChangeKey.Visible = hasKey;
+            lnkPlan.Visible = false;   // サーバーの管理のメニューへ
+            lnkChangeKey.Visible = hasKey && S.Current == null;   // サーバーがあるときは、サーバーの管理のメニューへ
+            btnSrvMenu.Visible = S.Current != null;
             if (hasKey && S.Current == null) LoadPlaces();
-            btnDelete.Visible = S.Current != null;
-            btnRotate.Visible = S.Current != null && !manual;           // 自分で用意したサーバーは、アプリでは IP を変えられない
+            btnDelete.Visible = false;   // サーバーの管理のメニューへ
+            btnRotate.Visible = S.Current != null && !manual;   // 自分で用意したサーバーは、アプリでは IP を変えられない
             btnDelete.Text = manual ? L.T("サーバーを外す") : L.T("サーバーを消す");
             btnDelete.Left = manual ? 0 : 158;
 
@@ -387,7 +427,7 @@ namespace Riftgate
                 // 「1400 / 675 GB」の形（どちらも GB のときは単位を 1 つにして、列の幅に収める）
                 // 1 GB 未満も GB で出す（「947 MB / 1000 GB*」だと列に収まらないため）。少しでも使っていれば 0 にはしない
                 string used = f.UsedBytes >= 1e9 ? Gb(f.UsedBytes) : f.UsedBytes <= 0 ? "0" : (f.UsedBytes / 1e9).ToString(f.UsedBytes < 10_000_000 ? "0.000" : "0.00");
-                var it = new ListViewItem(new[] { f.Name, state, ExitText(f), FmtSize(f.TodayBytes), used + " / " + Gb(S.CapBytes(f)) + " GB" + (f.CapGb.HasValue ? "*" : "") });
+                var it = new ListViewItem(new[] { f.Name, state, CountryText(f), SpeedText(f), ExitText(f), FmtSize(f.TodayBytes), used + " / " + Gb(S.CapBytes(f)) + " GB" + (f.CapGb.HasValue ? "*" : "") });
                 it.UseItemStyleForSubItems = false;
                 it.SubItems[1].ForeColor = Theme.Fix(color);
                 lvFriends.Items.Add(it);
@@ -429,7 +469,136 @@ namespace Riftgate
                 else if (lastTest == "ng") SetStatus(L.T("● つながりません"), Color.Firebrick, L.T("サーバーを通してネットに出られませんでした。「接続テスト」でもう一度試すか、ログを見てください。"));
                 else SetStatus(L.T("● 確認中…"), Color.DimGray, "");
             }
+            LayoutMain();
             RefreshButtons();
+            if (manage != null && !manage.IsDisposed)
+            {
+                if (manageFriends.All(S.Friends.Contains)) manage.UpdateView(); else manage.Close();   // 削除した友達の画面は閉じる
+            }
+        }
+
+        // サーバーの欄の高さに合わせて、友達の欄と下のボタンを並べ直す（サーバーがあるときは、サーバーの欄を小さくする）
+        void LayoutMain()
+        {
+            // サーバーの欄：サーバーがあるときは小さく（要約・IP を表示・IP を変える・サーバーの管理）
+            bool compact = pnlSrv.Visible && S.Current != null;
+            grpServer.Height = compact ? 120 : 160;
+            pnlSrv.Height = compact ? 90 : 128;
+            if (compact)
+            {
+                // 文（2 行）の下の段：左に「IP を表示」、右に「IP を変える」（Vultr）と「サーバーの管理」
+                btnSrvMenu.SetBounds(586, 52, 168, 34);
+                btnRotate.SetBounds(410, 52, 168, 34);
+            }
+            grpFriends.Top = grpServer.Bottom + 10;
+            lblCap.Top = 228;
+            // 友達の欄は、下の説明（上限の決まり・枠を超えたときの警告）の長さに合わせる
+            lblCap.Height = Math.Max(22, lblCap.GetPreferredSize(new Size(lblCap.Width, 0)).Height);
+            grpFriends.Height = lblCap.Bottom + 12;
+            // 下の段：Windows と一緒に起動・アップデート・接続テスト・ログ・明るさ（どれも 1 回押すだけなので、そのまま出す）
+            int y = grpFriends.Bottom + 12;
+            // ボタンは文字の長さに合わせて、右から並べる（どの言語でも切れないように）
+            int W(Button bt, int min) => Math.Max(min, TextRenderer.MeasureText(bt.Text, bt.Font).Width + 20);
+            int x = 790;
+            btnTheme.SetBounds(x -= 34, y, 34, 34);
+            int wl = W(btnLog, 48); btnLog.SetBounds(x -= wl + 4, y, wl, 34);
+            int wt = W(btnTest, 72); btnTest.SetBounds(x -= wt + 6, y, wt, 34);
+            int wu = W(btnUpdate, 72); btnUpdate.SetBounds(x -= wu + 6, y, wu, 34);
+            chkAuto.SetBounds(20, y + 3, Math.Max(120, x - 26), 28);
+            ClientSize = new Size(806, y + 34 + 14);
+        }
+
+        List<Friend> manageFriends = new List<Friend>();
+
+        // 選んだ友達の管理の画面を開く（1 人でも、何人かでも）
+        void OpenManage()
+        {
+            var fs = SelFriends();
+            if (fs.Count == 0) return;
+            manageFriends = fs;
+            var a = new FriendManageForm.Actions
+            {
+                Rename = RenameFriend, ShowQr = ShowFriend, ChangeCap = ChangeCap, Devices = ManageDevices, MaxDevicesMany = SetMaxDevicesMany, Remove = RemoveFriend,
+                ExitMenu = c => ExitMenu().Show(c, new Point(0, c.Height)),
+                HomeMenu = c => HomeAllowMenu(fs).Show(c, new Point(0, c.Height)),
+                RegionMenu = c => FriendRegionMenu(fs).Show(c, new Point(0, c.Height)),
+                HomeText = HomeAllowText, RegionText = FriendRegionText,
+                Usage = f => FmtSize(f.UsedBytes) + " / " + Gb(S.CapBytes(f)) + " GB" + (f.CapGb.HasValue ? "*" : ""),
+                Exit = ExitText,
+                Names = Names,
+                CanAct = () => !busy && !polling,
+                HasServer = () => S.Current != null,
+            };
+            using (manage = new FriendManageForm(fs, a)) manage.ShowDialog(this);
+            manage = null;
+            RefreshUi();
+        }
+
+        // 選んだ何人かの、1 つのリンクで使えるデバイスの数をまとめて変える（登録したデバイスが新しい数より多い友達がいれば、先に外してもらう）
+        void SetMaxDevicesMany()
+        {
+            var fs = SelFriends();
+            if (fs.Count == 0 || polling || busy) return;
+            int first = Settings.MaxDevicesOf(fs[0]);
+            var t = InputForm.Ask(this, L.T("デバイスの数を変える"),
+                L.F("選んだ {0} 人（{1}）が、1 つのリンクで使えるデバイスの数（0 = 制限なし、10 まで）：", fs.Count, Names(fs)),
+                fs.All(x => Settings.MaxDevicesOf(x) == first) ? first.ToString() : "");
+            if (t == null) return;
+            if (!int.TryParse(t.Trim(), out var mx) || mx < 0 || mx > 10)
+            {
+                MessageBox.Show(this, L.T("0 〜 10 の数字で入れてください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            var over = fs.FirstOrDefault(x => mx > 0 && Settings.DevicesOf(x).Count() > mx);
+            if (over != null)
+            {
+                MessageBox.Show(this, L.F("「{0}」は登録したデバイスが {1} 台あります。先に「デバイス…」で外してから減らしてください。", over.Name, Settings.DevicesOf(over).Count()), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (polling || busy || fs.Any(x => !S.Friends.Contains(x)) || fs.All(x => Settings.MaxDevicesOf(x) == mx)) return;
+            foreach (var x in fs)
+            {
+                x.MaxDevices = mx == Settings.DefaultMaxDevices ? (int?)null : mx;
+                Log.Write(L.F("「{0}」のデバイスの数を {1} にしました", x.Name, mx == 0 ? L.T("制限なし") : mx.ToString()));
+            }
+            S.Save();
+            RefreshUi();
+            if (S.Current != null) Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p));
+        }
+
+        // サーバーの管理：サーバー全体の決まりと、たまにしか使わないもの
+        // （通信量の枠と 1 人あたりの容量・友達がいる国・家から出すサイトとアプリ・API キー・サーバーを消す／外す）
+        ContextMenuStrip ServerMenu()
+        {
+            var m = new ContextMenuStrip { Font = UiFont };
+            bool manual = S.Current != null && S.Current.Manual;
+            bool idle = !busy && !polling;
+            // 通信量：サーバーの枠と、それを友達で分ける 1 人あたりの容量
+            if (manual) m.Items.Add(L.T("月の通信量の枠を変える"), null, (s, e) => ChangePlan()).Enabled = idle;
+            m.Items.Add(L.T("1 人あたりの容量を変える…"), null, (s, e) => ChangeDefaultCap()).Enabled = idle && S.Friends.Count > 0;
+            m.Items.Add(new ToolStripSeparator());
+            // 中継の決まり
+            var region = new ToolStripMenuItem(L.F("友達がいる国：{0}", RegionName(S.RegionCode))) { Enabled = idle };
+            foreach (var it in PlaceItems(S.RegionCode, code => SetRegion(code), L.T("友達がいる国（全員）")))
+                region.DropDownItems.Add(it);
+            region.DropDownItems.Add(new ToolStripSeparator());
+            region.DropDownItems.Add(L.T("人ごとの設定は、友達の「管理…」で変えられます")).Enabled = false;
+            m.Items.Add(region);
+            var homeOk = new ToolStripMenuItem(L.T("友達が自分で家から出すのを許可する")) { Checked = !S.HomeForbidden, Enabled = idle };
+            homeOk.Click += (s, e) => SetHomeAllowedAll(S.HomeForbidden);
+            m.Items.Add(homeOk);
+            m.Items.Add(L.T("家から出すサイトとアプリ…"), null, (s, e) => EditHomeLists()).Enabled = idle;
+            m.Items.Add(new ToolStripSeparator());
+            if (S.HasApiKey)
+            {
+                m.Items.Add(L.T("API キーを変える"), null, (s, e) => { S.ApiKey = null; S.Save(); RefreshUi(); }).Enabled = idle;
+                m.Items.Add(new ToolStripSeparator());
+            }
+            var del = m.Items.Add(manual ? L.T("サーバーを外す") : L.T("サーバーを消す"), null, (s, e) => DeleteServer());
+            del.Enabled = idle;
+            del.ForeColor = Theme.Fix(Color.Firebrick);
+            m.Closed += (s, e) => BeginInvoke((Action)m.Dispose);
+            return m;
         }
 
         void RefreshButtons()
@@ -445,11 +614,19 @@ namespace Riftgate
             lnkDefCap.Enabled = idle;
             lnkDefCap.Visible = S.Friends.Count > 0;
             btnTest.Enabled = idle && S.Current != null;
+            btnManage.Enabled = SelCount >= 1;
+            btnSrvMenu.Enabled = true;
         }
 
         void SetStatus(string title, Color c, string detail)
         {
             lblStatus.Text = title;
+            // 長い状態の文（英語など）は、欄に収まるまで字を小さくする（切れないように）
+            for (float size = 15f; ; size -= 1f)
+            {
+                lblStatus.Font = new Font(L.FontName, size, FontStyle.Bold);
+                if (size <= 10f || TextRenderer.MeasureText(title, lblStatus.Font).Width <= lblStatus.Width) break;
+            }
             lblStatus.ForeColor = Theme.Fix(c);
             lblDetail.Text = detail;
             var tip = "Riftgate - " + title.TrimStart('●', ' ');
@@ -682,12 +859,18 @@ namespace Riftgate
 
         void AddFriend()
         {
-            var name = InputForm.Ask(this, L.T("友達を追加"), L.T("友達の名前（自分がわかればよい）："));
-            if (string.IsNullOrWhiteSpace(name)) return;
-            name = name.Trim();
+            string name; bool otherApp;
+            using (var dlg = new AddFriendForm(n => S.Friends.Any(f => f.Name == n)))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                name = dlg.FriendName; otherApp = dlg.OtherApp;
+            }
+            if (name.Length == 0) return;
             if (polling || busy) { MessageBox.Show(this, L.T("いま通信量を読んでいます。数秒たってから、もう一度押してください。"), Text); return; }
             if (S.Friends.Any(f => f.Name == name)) { MessageBox.Show(this, L.T("同じ名前の友達がいます。"), Text); return; }
-            var friend = new Friend { Name = name, Uuid = Guid.NewGuid().ToString(), VideoUuid = Guid.NewGuid().ToString() };
+            // ほかのアプリはデバイスの登録ができないので、デバイスの数は制限なし（0）
+            var friend = new Friend { Name = name, Uuid = Guid.NewGuid().ToString(), VideoUuid = Guid.NewGuid().ToString(), StrictInvite = true,
+                                      MaxDevices = otherApp ? 0 : (int?)null };
             S.Friends.Add(friend);
             // 1 人あたりの容量を決めているときは、1 人増えるごとに合計が増える（人数で割るときは増えない）
             if (S.DefaultCapGb.HasValue && S.OverPool && !ConfirmOver())
@@ -767,6 +950,35 @@ namespace Riftgate
 
         // 選んだ友達の今月の上限を、手で決める（空欄なら自動に戻す）。サーバーにもすぐ伝える（PC がオフでもその上限で止まる）
         // 友達の名前を変える（この PC での呼び名だけ。サーバーでは ID で見分けるので、友達のリンクや設定は変わらない）
+        // 友達のデバイス：使える数を変える・登録したデバイスを外す。サーバーにもすぐ伝える
+        void ManageDevices()
+        {
+            int i = SelIndex;
+            if (i < 0 || SelCount != 1 || polling || busy) return;
+            var f = S.Friends[i];
+            devicesOpen = true;
+            using (var dlg = new DevicesForm(f))
+            {
+                dlg.FormClosed += (s, e) => devicesOpen = false;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (polling || busy || i >= S.Friends.Count || S.Friends[i] != f) return;
+                int before = Settings.MaxDevicesOf(f);
+                bool changed = dlg.Removed.Count > 0 || dlg.MaxDevices != before;
+                if (!changed) return;
+                f.MaxDevices = dlg.MaxDevices == Settings.DefaultMaxDevices ? (int?)null : dlg.MaxDevices;
+                foreach (var id in dlg.Removed)
+                {
+                    f.Devices.RemoveAll(d => d.Id == id);
+                    if (!S.RemovedDevices.Contains(id)) S.RemovedDevices.Add(id);
+                }
+                S.Save();
+                if (dlg.MaxDevices != before) Log.Write(L.F("「{0}」のデバイスの数を {1} にしました", f.Name, dlg.MaxDevices == 0 ? L.T("制限なし") : dlg.MaxDevices.ToString()));
+                if (dlg.Removed.Count > 0) Log.Write(L.F("「{0}」のデバイスを {1} 台外しました", f.Name, dlg.Removed.Count));
+                RefreshUi();
+                if (S.Current != null) Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p));
+            }
+        }
+
         void RenameFriend()
         {
             int i = SelIndex;
@@ -885,7 +1097,7 @@ namespace Riftgate
             if (i < 0 || SelCount != 1 || S.Current == null) return;
             var f = S.Friends[i];
             if (S.EnsureUpdateKey()) S.Save();   // リンクに更新の署名の公開鍵を入れるため
-            using (var dlg = new FriendForm(f.Name, XrayConfig.ShareLink(S, f, S.Current.Ip)))
+            using (var dlg = new FriendForm(f.Name, XrayConfig.ShareLink(S, f, S.Current.Ip), Settings.MaxDevicesOf(f) == 0))
                 dlg.ShowDialog(this);
         }
 
@@ -893,6 +1105,166 @@ namespace Riftgate
 
         // 1 GB 未満は MB で出す（「0.0 GB」だと使ったのか分からないため）
         static string FmtSize(long bytes) => bytes < 1e9 ? (bytes / 1e6).ToString("0") + " MB" : Gb(bytes) + " GB";
+
+        // 友達のデバイスが知らせた国の判定（デバイスによって違えば「両方」。まだ届いていなければ「－」）
+        static string CountryText(Friend f)
+        {
+            // アプリが知らせた判定。まだ無いデバイスは、サーバーが送り元の IP で決めた国
+            // 国の名前は、IP の国と判定が食い違わないときだけ（日本など）。食い違えば「中国」「中国以外」
+            var rs = Settings.DevicesOf(f).Select(Device.PlaceName).Where(n => n != null).Distinct().ToList();
+            return rs.Count == 0 ? "－" : string.Join(CountryNames.Separator, rs);
+        }
+
+        // 前回の確認からの平均の速さ（5 分より古い数字・ほとんど使っていないときは「－」）
+        static string SpeedText(Friend f)
+        {
+            long rate = f.Rate;
+            // まだ 2 回読んでいない（起動した直後など）ときは、サーバーが 1 分ごとに数えたデバイスごとの速さの合計
+            if (DateTime.UtcNow - f.RateAt > TimeSpan.FromMinutes(5))
+                rate = Settings.DevicesOf(f).Where(d => DateTime.TryParse(d.Seen, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var t)
+                                                        && DateTime.UtcNow - t <= TimeSpan.FromMinutes(3)).Sum(d => d.Rate);
+            double bits = rate * 8.0;
+            return bits >= 1e6 ? (bits / 1e6).ToString("0.0") + " Mbps" : bits >= 1e3 ? (bits / 1e3).ToString("0") + " kbps" : "－";
+        }
+
+        // 友達がいる国の設定の名前（自動・全部中継・国の名前）
+        static string RegionName(string code)
+        {
+            code = Settings.NormRegion(code);
+            return code == "none" ? L.T("全部中継") : CountryNames.IsCode(code) ? CountryNames.Name(code) : L.T("自動");
+        }
+
+        // 友達がいる国のメニューの項目：自動・（決めた国）・国を選ぶ…・全部中継。current：今の設定（null は「全体の設定に従う」）
+        List<ToolStripItem> PlaceItems(string current, Action<string> set, string pickTitle)
+        {
+            current = current == null ? null : Settings.NormRegion(current);
+            var items = new List<ToolStripItem>();
+            bool idle = !busy && !polling;
+            ToolStripMenuItem Item(string text, string code, Action click)
+            {
+                var it = new ToolStripMenuItem(text) { Checked = current == code, Enabled = idle };
+                it.Click += (s, e) => click();
+                items.Add(it);
+                return it;
+            }
+            Item(L.T("自動（友達のデバイスごとに決める。おすすめ）"), "auto", () => set("auto"));
+            if (CountryNames.IsCode(current)) Item(L.F("{0}（その国のサイトは中継を通さない）", CountryNames.Name(current)), current, () => { });
+            Item(L.T("国を選ぶ…（その国のサイトは中継を通さない）"), "\u0001", () =>
+            {
+                using (var f = new CountryPickForm(pickTitle, CountryNames.IsCode(current) ? current : null))
+                    if (f.ShowDialog(this) == DialogResult.OK && f.Code != null) set(f.Code);
+            });
+            Item(L.T("全部中継（家の中だけ直接）"), "none", () => set("none"));
+            return items;
+        }
+
+        // 友達がいる国を変える。友達のアプリは、使用量を読んだとき（つないでいる間は数分以内）に受け取って、つなぎ直す
+        void SetRegion(string code)
+        {
+            if (busy || polling || S.RegionCode == code || !Settings.ValidRegion(code)) return;
+            S.FriendRegion = code == "auto" ? null : Settings.NormRegion(code);
+            S.Save();
+            Log.Write(L.F("友達がいる国を「{0}」にしました", RegionName(code)));
+            RefreshUi();
+            if (S.Current != null)
+                Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p), () =>
+                    MessageBox.Show(this, L.T("友達のアプリは、次に使用量を読んだとき（数分以内）に受け取って、つなぎ直します。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
+        }
+
+        static string AllowName(bool allow) => allow ? L.T("許可する") : L.T("許可しない");
+
+        // 友達が自分のアプリから「家から出す」を頼めるか（何人か選んだときは、同じならその文）
+        string HomeAllowText(List<Friend> fs)
+        {
+            var t = fs.Select(f => f.HomeAllowed is bool b ? AllowName(b) : L.F("全体の設定（{0}）", AllowName(!S.HomeForbidden))).Distinct().ToList();
+            return t.Count == 1 ? t[0] : L.T("人によって違う");
+        }
+
+        string FriendRegionText(List<Friend> fs)
+        {
+            var t = fs.Select(f => Settings.ValidRegion(f.Region) ? RegionName(f.Region) : L.F("全体の設定（{0}）", RegionName(S.RegionCode))).Distinct().ToList();
+            return t.Count == 1 ? t[0] : L.T("人によって違う");
+        }
+
+        ContextMenuStrip HomeAllowMenu(List<Friend> fs)
+        {
+            var m = new ContextMenuStrip { Font = UiFont };
+            bool idle = !busy && !polling;
+            void Add(string text, bool? v)
+            {
+                var it = new ToolStripMenuItem(text) { Checked = fs.All(f => f.HomeAllowed == v), Enabled = idle };
+                it.Click += (s, e) => SetHomeAllowed(fs, v);
+                m.Items.Add(it);
+            }
+            Add(L.F("全体の設定に従う（{0}）", AllowName(!S.HomeForbidden)), null);
+            Add(L.T("許可する"), true);
+            Add(L.T("許可しない"), false);
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(L.T("許可しないと、友達のアプリで「家の回線を使う」を選べなくなります（この PC の「出口を変える」からは使えます）")).Enabled = false;
+            m.Closed += (s, e) => BeginInvoke((Action)m.Dispose);
+            return m;
+        }
+
+        ContextMenuStrip FriendRegionMenu(List<Friend> fs)
+        {
+            var m = new ContextMenuStrip { Font = UiFont };
+            bool idle = !busy && !polling;
+            var mine = fs.Select(f => Settings.ValidRegion(f.Region) ? Settings.NormRegion(f.Region) : null).Distinct().ToList();
+            string current = mine.Count == 1 ? mine[0] : "\0";   // 人によって違うときは、どれにも印を付けない
+            var follow = new ToolStripMenuItem(L.F("全体の設定に従う（{0}）", RegionName(S.RegionCode))) { Checked = mine.Count == 1 && mine[0] == null, Enabled = idle };
+            follow.Click += (s, e) => SetFriendRegion(fs, null);
+            m.Items.Add(follow);
+            foreach (var it in PlaceItems(current, code => SetFriendRegion(fs, code), L.F("{0} がいる国", Names(fs))))
+                m.Items.Add(it);
+            m.Closed += (s, e) => BeginInvoke((Action)m.Dispose);
+            return m;
+        }
+
+        // 選んだ友達の「家から出す」の許可を変える（null は全体の設定に従う）
+        void SetHomeAllowed(List<Friend> fs, bool? v)
+        {
+            if (busy || polling || fs.Any(x => !S.Friends.Contains(x)) || fs.All(f => f.HomeAllowed == v)) return;
+            foreach (var f in fs) f.HomeAllowed = v;
+            Log.Write(L.F("{0} の「家から出す」を「{1}」にしました", Names(fs), v is bool b ? AllowName(b) : L.T("全体の設定に従う")));
+            StopDisallowedHome();
+        }
+
+        // 全員共通の「友達が自分で家から出すのを許可する」
+        void SetHomeAllowedAll(bool allow)
+        {
+            if (busy || polling || S.HomeForbidden == !allow) return;
+            S.HomeForbidden = !allow;
+            Log.Write(L.F("友達が自分で家から出すのを「{0}」にしました（人ごとの設定がある友達は、そちらを使います）", AllowName(allow)));
+            StopDisallowedHome();
+        }
+
+        // 許可しない友達の順番待ちと、今の「家から出す」を止めてから、サーバーに送る
+        void StopDisallowedHome()
+        {
+            foreach (var f in S.Friends.Where(x => !S.HomeAllowedFor(x) && (S.IsHome(x) || x.QueuedAt != null)))
+            {
+                f.HomeUntil = null; f.QueuedAt = null; f.QueueMinutes = 0;
+                Log.Write(L.F("「{0}」の「家から出す」を止めました（許可しないにしたため）", f.Name));
+            }
+            S.Save();
+            RefreshUi();
+            if (S.Current != null) Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p));
+        }
+
+        // 選んだ友達がいる国を変える（null は全体の設定に従う）。友達のアプリは、使用量を読んだときに受け取って、つなぎ直す
+        void SetFriendRegion(List<Friend> fs, string code)
+        {
+            if (code != null && !Settings.ValidRegion(code)) return;
+            code = code == null ? null : Settings.NormRegion(code);
+            if (busy || polling || fs.Any(x => !S.Friends.Contains(x)) || fs.All(f => (Settings.ValidRegion(f.Region) ? Settings.NormRegion(f.Region) : null) == code)) return;
+            foreach (var f in fs) f.Region = code;
+            S.Save();
+            Log.Write(L.F("{0} がいる国を「{1}」にしました", Names(fs), code == null ? L.F("全体の設定（{0}）", RegionName(S.RegionCode)) : RegionName(code)));
+            RefreshUi();
+            if (S.Current != null)
+                Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p), () =>
+                    MessageBox.Show(this, L.T("友達のアプリは、次に使用量を読んだとき（数分以内）に受け取って、つなぎ直します。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
+        }
 
         // 「家から出す」で家から出すサイトとアプリを決める（最初は YouTube と VRChat・yt-dlp）
         void EditHomeLists()

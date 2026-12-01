@@ -18,25 +18,199 @@ namespace RiftgateClient
 {
     static class Paths
     {
+        // テスト用の RIFTGATE_CLIENT_DATA は、管理者として動くときは使わない（ほかのプログラムが決められる値なので）
         public static readonly string Data =
-            Environment.GetEnvironmentVariable("RIFTGATE_CLIENT_DATA") is string d && d.Length > 0
+            !Admin.IsElevated && Environment.GetEnvironmentVariable("RIFTGATE_CLIENT_DATA") is string d && d.Length > 0
                 ? d
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RiftgateClient");
         public static string Bin => Path.Combine(Data, "bin");
         // 管理者として動くとき（全局モード）は、普通のユーザーが書き換えられない Program Files に xray.exe などを置く
         // （ユーザーのフォルダの exe を管理者として起動すると、すり替えられたときに乗っ取られるため）
         public static string SecureBin => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RiftgateClient");
+        // 全局モードのとき管理者として起動するのは、このコピーだけ（普通のユーザーには書き換えられない）
+        public static string SecureExe => Path.Combine(SecureBin, "RiftgateClient.exe");
+        // SYSTEM と管理者だけが読み書きできるフォルダ（管理者として動くときの設定・ログ・国の一覧の置き場所）
+        public static string SecureRun => Path.Combine(SecureBin, "run");
+        public static readonly string UserSid = CurrentSid();
+        static string CurrentSid()
+        {
+            try { using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) return id.User?.Value ?? ""; }
+            catch { return ""; }
+        }
         public static string SettingsFile => Path.Combine(Data, "settings.json");
+        // 管理者として動いている間に変えた設定。本人も読める（次に普通に起動したとき、自分のフォルダに写す）
+        public static string SecureSettingsFile => Path.Combine(SecureRun, "settings-" + UserSid + ".json");
         // 管理者として動くときは、ログを管理者だけのフォルダに書く（ユーザーのフォルダを管理者で消したり書いたりしない）
-        public static string LogFile => Admin.IsElevated ? Path.Combine(SecureBin, "run", "app.log") : Path.Combine(Data, "app.log");
+        public static string SecureLogFile => Path.Combine(SecureRun, "app-" + UserSid + ".log");
+        public static string LogFile => Admin.IsElevated ? SecureLogFile : Path.Combine(Data, "app.log");
         public static void Ensure()
         {
+            // 管理者として動くときは、ユーザーのフォルダに何も作らない・動かさない
+            // （フォルダを付け替えるリンクで、管理者の権限で別の場所を書き換えさせられないように）
+            if (Admin.IsElevated) return;
             // 前の名前（HomeRelayClient）の保存場所があれば引き継ぐ
             var old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HomeRelayClient");
             if (!(Environment.GetEnvironmentVariable("RIFTGATE_CLIENT_DATA") is string d && d.Length > 0) && !Directory.Exists(Data) && Directory.Exists(old))
                 try { Directory.Move(old, Data); } catch { }
             Directory.CreateDirectory(Data);
             Directory.CreateDirectory(Bin);
+        }
+    }
+
+    // 管理者として動くときのファイルの扱い
+    static class SafeFile
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, StringBuilder buf, uint len, uint flags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileInfoByHandle
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, out FileInfoByHandle info);
+
+        // ユーザーが書き換えられるフォルダのファイルを読む。管理者として動くときは、リンクで別のファイル
+        // （管理者だけが読めるファイルなど）に向けられていたら読まない。無い・大きすぎる・読めないときは null
+        public static string ReadUserText(string path, Encoding enc, long max)
+        {
+            try
+            {
+                // 先に File.Exists で確かめない（名前付きパイプなどに向けられたとき、開く前の問い合わせで管理者になりすまされないように。
+                // FileStream は、なりすましを許さない指定で開き、ディスクのファイル以外は開かない）
+                using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (Admin.IsElevated)
+                    {
+                        var sb = new StringBuilder(1024);
+                        uint n = GetFinalPathNameByHandle(f.SafeFileHandle, sb, (uint)sb.Capacity, 0);
+                        if (n == 0 || n >= sb.Capacity) return null;
+                        // この PC の固定ディスクのファイルだけ（ネットワークの場所に向けて、管理者のプロセスにつながせない）
+                        var fin = sb.ToString();
+                        if (!Regex.IsMatch(fin, @"^\\\\\?\\[A-Za-z]:\\") || new DriveInfo(fin.Substring(4, 1)).DriveType != DriveType.Fixed) return null;
+                        // 開いたファイルの本当の名前が違う（リンクの先）・ハードリンクなら読まない
+                        if (!string.Equals(Path.GetFileName(sb.ToString()), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)) return null;
+                        if (!GetFileInformationByHandle(f.SafeFileHandle, out var info) || info.Links != 1 || (info.Attributes & 0x410) != 0) return null;   // ディレクトリ・リパースポイント
+                    }
+                    if (f.Length > max) return null;
+                    using (var r = new StreamReader(f, enc)) return r.ReadToEnd();
+                }
+            }
+            catch { return null; }
+        }
+
+        // 管理者だけのフォルダに置くファイルを、本人（このアカウント）も読めるようにする
+        public static void AllowUserRead(string path)
+        {
+            var sec = new System.Security.AccessControl.FileSecurity();
+            sec.SetAccessRuleProtection(true, false);
+            foreach (var sid in new[] { System.Security.Principal.WellKnownSidType.LocalSystemSid, System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid })
+                sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(sid, null),
+                    System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+            sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(Paths.UserSid),
+                System.Security.AccessControl.FileSystemRights.Read, System.Security.AccessControl.AccessControlType.Allow));
+            File.SetAccessControl(path, sec);
+        }
+    }
+
+    // 全局モード用に Program Files に置くコピー
+    static class SecureInstall
+    {
+        public static Version VersionOf(string exe)
+        {
+            try { return File.Exists(exe) ? AssemblyName.GetAssemblyName(exe).Version : null; }
+            catch { return null; }
+        }
+
+        // 管理者として起動するのに、Program Files のコピーをそのまま使えるか（今の exe と中身が同じ。
+        // 違えば、今の exe が自分を写し直す。「前の版に戻す」で戻したときも、戻した版が使われるように）
+        public static bool Usable()
+        {
+            if (VersionOf(Paths.SecureExe) != Info.Current) return false;
+            try { return Info.FileSha(Paths.SecureExe) == Info.FileSha(System.Windows.Forms.Application.ExecutablePath); }
+            catch { return false; }
+        }
+
+        // 管理者として、Program Files 以外から起動された：自分を Program Files に写して（中身が同じなら写さない）、
+        // そちらを起動し直す。自分はすぐ終わる（ユーザーのフォルダのものを、管理者のまま動かし続けない）
+        public static void Run(string[] args)
+        {
+            // 写したものとして起動されたのに、ここに来た（パスの書き方の違いなど）：起動し直しを繰り返さないよう止める
+            if (Array.IndexOf(args, "--installed") >= 0) throw new Exception("not started from " + Paths.SecureExe);
+            var me = System.Windows.Forms.Application.ExecutablePath;
+            var dst = Paths.SecureExe;
+            PrepareBin();
+            var bytes = File.ReadAllBytes(me);   // 1 回だけ読み、確かめた中身をそのまま写す
+            string mySha;
+            using (var h = SHA256.Create()) mySha = BitConverter.ToString(h.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            bool copy = !File.Exists(dst) || Info.FileSha(dst) != mySha;
+            if (copy)
+            {
+                var tmp = dst + ".new";
+                File.WriteAllBytes(tmp, bytes);
+                if (VersionOf(tmp) != Info.Current) { File.Delete(tmp); throw new Exception("copy mismatch"); }
+                if (File.Exists(dst)) File.Move(dst, dst + ".old-" + Guid.NewGuid().ToString("N"));   // 動いていても名前は変えられる
+                File.Move(tmp, dst);
+                Log.Write("installed to Program Files, version " + Info.Current);   // 「version 」の後ろの数字は、IP として伏せられない
+            }
+            // 渡すのは決まった印だけ
+            var pass = new List<string> { "--installed" };
+            if (Array.IndexOf(args, "--connect") >= 0) pass.Add("--connect");
+            if (Array.IndexOf(args, "--hidden") >= 0) pass.Add("--hidden");
+            int ui = Array.IndexOf(args, "--user");
+            if (ui >= 0 && ui + 1 < args.Length && Regex.IsMatch(args[ui + 1], @"^S-1-[0-9-]{1,180}$")) { pass.Add("--user"); pass.Add(args[ui + 1]); }
+            Process.Start(new ProcessStartInfo(dst, string.Join(" ", pass)) { UseShellExecute = false, WorkingDirectory = Paths.SecureBin });
+        }
+
+        // Program Files\RiftgateClient を、Program Files と同じ決まり（普通のユーザーは読む・実行するだけ）にしておく。
+        // 前の版で「管理者だけ」になっていたら直す（普通の権限から版を確かめられず、毎回写し直しになるため）。中の run は管理者だけのまま
+        // 決まりははっきり書く：SYSTEM・管理者は全部、Users は読む・実行するだけ、持ち主は管理者
+        // （Program Files から受け継ぐと「作った人に全部」が入り、作った人が本人になる設定の PC では書き換えられてしまうため）。
+        // 中のファイルは、この決まりを受け継ぐだけにする
+        static bool binReady;
+        public static void PrepareBin()
+        {
+            if (binReady || !Admin.IsElevated) return;
+            var dir = Paths.SecureBin;
+            var inherit = System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit;
+            var sec = new System.Security.AccessControl.DirectorySecurity();
+            sec.SetAccessRuleProtection(true, false);
+            var admins = new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null);
+            foreach (var sid in new[] { System.Security.Principal.WellKnownSidType.LocalSystemSid, System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid })
+                sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(sid, null),
+                    System.Security.AccessControl.FileSystemRights.FullControl, inherit, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            sec.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null),
+                System.Security.AccessControl.FileSystemRights.ReadAndExecute, inherit, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            sec.SetOwner(admins);
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);   // 作ってすぐ、下で決まりを付ける（中はまだ空）
+            Directory.SetAccessControl(dir, sec);
+            foreach (var f in Directory.GetFiles(dir))
+            {
+                try
+                {
+                    var fs = new System.Security.AccessControl.FileSecurity();
+                    fs.SetAccessRuleProtection(false, false);   // フォルダの決まりを受け継ぐだけ
+                    fs.SetOwner(admins);
+                    File.SetAccessControl(f, fs);
+                }
+                catch { }
+            }
+            binReady = true;
+        }
+
+        // 入れ替えでどかした古いコピーを消す（動いている間は消せないので、次に起動したとき）
+        public static void CleanOld()
+        {
+            try
+            {
+                if (!Directory.Exists(Paths.SecureBin)) return;
+                foreach (var f in Directory.GetFiles(Paths.SecureBin, "RiftgateClient.exe.old-*")) try { File.Delete(f); } catch { }
+                try { File.Delete(Paths.SecureExe + ".new"); } catch { }
+            }
+            catch { }
         }
     }
 
@@ -53,6 +227,7 @@ namespace RiftgateClient
         public string Server { get; set; }
         public string Override { get; set; }
         public string AutoConfigUrl { get; set; }  // 自動構成スクリプト（PAC）。つないでいる間は外す
+        public bool? AutoDetect { get; set; }      // 「設定を自動的に検出する」（WPAD）。つないでいる間は切る（null は前の版の控え：触らない）
     }
 
     public class Settings
@@ -67,7 +242,49 @@ namespace RiftgateClient
         public int TunLeakLevel { get; set; } = 1;   // 全局モードで、前にうまくいった漏れ止めの段階（1 = DNS のポートを止める）
         public List<string> HomeSites { get; set; }   // 家から出すサイト（ホストが決めたもの。サーバーから受け取る。null なら最初の決まり）
         public List<string> HomeApps { get; set; }    // 家から出すアプリ（同上）
+        public string Region { get; set; }            // ホストが決めた「友達がいる国」（none = 全部中継 / JP などの国のコード。サーバーから受け取る。null は自動）
+        public string LastIpc { get; set; }           // サーバーが最後に送り元の IP で決めた、中国か（cn / other。null はまだ）
+        public string LastIpcc { get; set; }          // 同じ IP の国のコード（JP など。null はまだ・わからない）
+        public bool LastChina { get; set; } = true;   // 最後につないだとき、中国の決まりを使ったか（前の版の設定。LastPlace が無いときに読む）
+        public string LastPlace { get; set; }         // 最後につないだときの国（その国のサイトは直接。"" = 全部中継。null はまだ = LastChina から）
+        [System.Web.Script.Serialization.ScriptIgnore] public string PlaceNow => LastPlace ?? (LastChina ? "CN" : "");
         public string VideoProtected { get; set; }   // ゲーム（VRChat）の動画用の ID（DPAPI で暗号化）。サーバーのお知らせ係から受け取る
+        // このデバイスの登録（DPAPI で暗号化。中身は「招待の鍵（リンクの ID）・このデバイス専用の ID・動画用の ID・登録の印」）。
+        // リンクの ID は招待の鍵で、つなぐときはこのデバイス専用の ID を使う（ほかのデバイスに写しても使えないように）
+        public string DeviceProtected { get; set; }
+        public string UnlimitedHash { get; set; }     // 「このリンクは台数の制限なし」とサーバーが答えたリンク（ID の SHA-256）
+
+        static string Unprotect(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return null;
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), null, DataProtectionScope.CurrentUser)); }
+            catch { return null; }
+        }
+        static string Protect(string s) =>
+            string.IsNullOrEmpty(s) ? null : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser));
+
+        // このリンク（招待の鍵）で登録したデバイス。無ければ null
+        internal DeviceReg DeviceFor(string invite)
+        {
+            var p = (Unprotect(DeviceProtected) ?? "").Split('|');
+            return p.Length == 4 && p[0] == invite && Guid.TryParse(p[1], out _) && Guid.TryParse(p[2], out _) ? new DeviceReg { Id = p[1], Video = p[2], Key = p[3] } : null;
+        }
+        // 登録の印（このデバイスで 1 つ。登録し直しても同じものを使う）
+        public string DeviceKey()
+        {
+            var p = (Unprotect(DeviceProtected) ?? "").Split('|');
+            if (p.Length == 4 && System.Text.RegularExpressions.Regex.IsMatch(p[3], "^[0-9a-f]{16}$")) return p[3];
+            var b = new byte[8];
+            using (var r = RandomNumberGenerator.Create()) r.GetBytes(b);
+            var key = BitConverter.ToString(b).Replace("-", "").ToLowerInvariant();
+            DeviceProtected = Protect("|||" + key);
+            return key;
+        }
+        internal void SetDevice(string invite, DeviceReg d) => DeviceProtected = Protect(invite + "|" + d.Id + "|" + d.Video + "|" + d.Key);
+        public void ClearDevice() { var key = DeviceKey(); DeviceProtected = Protect("|||" + key); }
+        static string Hash(string s) { using (var h = SHA256.Create()) return Convert.ToBase64String(h.ComputeHash(Encoding.UTF8.GetBytes(s ?? ""))); }
+        public bool UnlimitedFor(string invite) => UnlimitedHash != null && UnlimitedHash == Hash(invite);
+        public void SetUnlimited(string invite) => UnlimitedHash = invite == null ? null : Hash(invite);
         public long LastUsed { get; set; }            // 最後に見た今月の使用量と上限（つながらなかったときに「上限かも」と出すため）
         public long LastCap { get; set; }
         public string LastMonth { get; set; }         // それを見た月（UTC、yyyy-MM）
@@ -106,23 +323,59 @@ namespace RiftgateClient
             }
         }
 
-        public static Settings Load()
+        public long Saved { get; set; }   // 最後に保存した時刻（UTC の tick）。自分のフォルダと管理者のフォルダの、新しい方を使うため
+
+        static Settings Read(string path, bool userFolder)
         {
             try
             {
-                if (File.Exists(Paths.SettingsFile))
-                    return Json.Read<Settings>(File.ReadAllText(Paths.SettingsFile, Encoding.UTF8)) ?? new Settings();
+                var text = userFolder ? SafeFile.ReadUserText(path, Encoding.UTF8, 4_000_000)
+                                      : File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null;
+                return text == null ? null : Json.Read<Settings>(text);
             }
-            catch (Exception ex) { Log.Write("settings: " + ex.Message); }
-            return new Settings();
+            catch (Exception ex) { Log.Write("settings: " + ex.Message); return null; }
         }
 
+        // 自分のフォルダの設定と、管理者として動いていたときの設定（Program Files の中）の新しい方を使う
+        public static Settings Load()
+        {
+            var user = Read(Paths.SettingsFile, true);
+            var sec = Read(Paths.SecureSettingsFile, false);
+            if (sec != null && (user == null || sec.Saved > user.Saved))
+            {
+                if (!Admin.IsElevated) { try { sec.Save(); } catch (Exception ex) { Log.Write("settings copy: " + ex.Message); } }   // 自分のフォルダにも写す
+                return sec;
+            }
+            return user ?? new Settings();
+        }
+
+        static readonly object SaveLock = new object();
+        // 管理者として動くときは、管理者だけが書けるフォルダに保存する（ユーザーのフォルダを管理者で書き換えない）
         public void Save()
         {
-            var tmp = Paths.SettingsFile + ".tmp";
-            File.WriteAllText(tmp, Json.Write(this), new UTF8Encoding(false));
-            if (File.Exists(Paths.SettingsFile)) File.Replace(tmp, Paths.SettingsFile, Paths.SettingsFile + ".bak");
-            else File.Move(tmp, Paths.SettingsFile);
+            lock (SaveLock)
+            {
+                Saved = Math.Max(DateTime.UtcNow.Ticks, Saved + 1);
+                if (Admin.IsElevated)
+                {
+                    XrayProcess.PrepareConfigDir();
+                    var path = Paths.SecureSettingsFile;
+                    var t = path + ".tmp";
+                    try
+                    {
+                        File.WriteAllText(t, Json.Write(this), new UTF8Encoding(false));
+                        SafeFile.AllowUserRead(t);
+                        if (File.Exists(path)) File.Replace(t, path, null);
+                        else File.Move(t, path);
+                    }
+                    catch (Exception ex) { Log.Write("settings save: " + ex.Message); }   // 保存できなくても動き続ける（次の保存でまた試す）
+                    return;
+                }
+                var tmp = Paths.SettingsFile + ".tmp";
+                File.WriteAllText(tmp, Json.Write(this), new UTF8Encoding(false));
+                if (File.Exists(Paths.SettingsFile)) File.Replace(tmp, Paths.SettingsFile, Paths.SettingsFile + ".bak");
+                else File.Move(tmp, Paths.SettingsFile);
+            }
         }
     }
 
@@ -146,7 +399,9 @@ namespace RiftgateClient
                         if (masked != old) File.WriteAllText(Paths.LogFile, masked, Encoding.UTF8);
                     }
                     cleaned = true;
+                    bool isNew = !File.Exists(Paths.LogFile);
                     File.AppendAllText(Paths.LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + Mask(msg) + Environment.NewLine, Encoding.UTF8);
+                    if (isNew && Admin.IsElevated) SafeFile.AllowUserRead(Paths.LogFile);   // 管理者のときのログも、本人は読める
                 }
                 catch { }
             }
@@ -171,6 +426,35 @@ namespace RiftgateClient
 
         static readonly Dictionary<string, string> Zh = new Dictionary<string, string>
         {
+            ["デバイスを管理…"] = "管理设备…",
+            ["デバイスを管理"] = "管理设备",
+            ["このリンクで使っているデバイス（上限 {0} 台）"] = "使用这个链接的设备（上限 {0} 台）",
+            ["このリンクで使っているデバイス（制限なし）"] = "使用这个链接的设备（不限制）",
+            ["（このデバイス）"] = "（本机）",
+            ["（外せません）"] = "（不能移除）",
+            ["このデバイスはいつでも外せます。ほかのデバイスは、最後に使ってから 1 日たったものだけ外せます（なくしたデバイスなど）。"] = "本机随时可以移除。其他设备只有最后使用超过 1 天的才能移除（例如丢失的设备）。",
+            ["選んだデバイスの登録を外す"] = "移除选中设备的登记",
+            ["閉じる"] = "关闭",
+            ["読み込んでいます…"] = "正在读取…",
+            ["一覧を読めませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。"] = "无法读取列表。可能连不上服务器，或服务器版本较旧。",
+            ["選んだデバイスの登録を外しますか？\n\n外したデバイスはつながらなくなり、空いた分をほかのデバイスで使えます。"] = "要移除选中设备的登记吗？\n\n移除后该设备将无法连接，空出的名额可以给其他设备使用。",
+            ["選んだデバイスの登録を外しました。"] = "已移除选中设备的登记。",
+            ["（まだありません）"] = "（暂无）",
+            ["キャンセル"] = "取消",
+            ["このリンクは、ほかのデバイスで使われています（上限 {0} 台）。使わなくなったデバイスを選んで外すと、このデバイスで使えます。\n最後に使ってから 1 日たっていないデバイスは外せません。"] = "这个链接正在其他设备上使用（上限 {0} 台）。选择不再使用的设备并移除后，就能在本机使用。\n最近 1 天内用过的设备不能移除。",
+            ["外してこのデバイスで使う"] = "移除并在本机使用",
+            ["最後に使った：{0}"] = "最后使用：{0}",
+            ["{0} 分前"] = "{0} 分钟前",
+            ["{0} 時間前"] = "{0} 小时前",
+            ["{0} 日前"] = "{0} 天前",
+            ["まだ使っていない"] = "尚未使用",
+            ["（1 日以内に使っているので外せません）"] = "（1 天内用过，不能移除）",
+            ["そのデバイスは 1 日以内に使われているので外せませんでした。"] = "这台设备 1 天内用过，无法移除。",
+            ["このデバイスの登録を外す…"] = "移除本机登记…",
+            ["このデバイスの登録を外しますか？\n\n外すと、このデバイスではつながらなくなり、空いた分をほかのデバイスで使えます（このデバイスでまた「接続」を押すと、空きがあれば登録し直します）。"] = "要移除本机的登记吗？\n\n移除后，本机将无法连接，空出的名额可以给其他设备使用（在本机再次点击“连接”时，如有空位会重新登记）。",
+            ["このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。"] = "已移除本机的登记。其他设备可以使用同一个链接。",
+            ["登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。"] = "无法移除登记。可能连不上服务器，或服务器版本较旧。请稍后再试。",
+            ["このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"] = "这个链接可使用的设备数（{0} 台）已满。请在不用的设备的应用里点击“移除本机登记”，或者请朋友帮你移除。",
             ["Riftgate"] = "Riftgate",   // 中国語でも名前は Riftgate のまま
             ["● 未接続"] = "● 未连接",
             ["● 接続中…"] = "● 正在连接…",
@@ -197,12 +481,13 @@ namespace RiftgateClient
             ["この 1 時間に、あと {0} 回切り替えられます"] = "这一小时内还能切换 {0} 次",
             ["切り替えの回数を使い切りました（{0}後にまた使えます）"] = "切换次数已用完（{0}后可以再用）",
             ["切り替え中です。終わるまでお待ちください"] = "正在切换，请稍等",
-            ["全局モードのときだけ効きます（VRChat の中の動画・yt-dlp）"] = "只在全局模式下有效（VRChat 里的视频 / yt-dlp）",
+            ["「全部のアプリを通す」のときだけ効きます（VRChat の中の動画・yt-dlp）"] = "只在全局模式下有效（VRChat 里的视频 / yt-dlp）",
             ["切り替えられませんでした。少したってから、もう一度試してください。"] = "切换失败。请过一会儿再试。",
             ["開く"] = "打开",
             ["終了"] = "退出",
-            ["ブラウザで YouTube などが見られます。"] = "已经可以正常使用了。",
+            ["ブラウザだけが中継を通ります（YouTube など）。"] = "已经可以正常使用了。",
             ["中国のサイトは中継を通さず、そのままつながります。"] = "关闭窗口后也会在右下角继续运行。",
+            ["ウィンドウを閉じても、右下で動き続けます。"] = "关闭窗口后也会在右下角继续运行。",
             ["ボタンを押すとつながります。"] = "点击按钮即可连接。",
             ["サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。"] = "连接失败。请联系朋友确认一下。",
             ["サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。"] = "连不上服务器。服务器可能已停止，或者地址变了。请问一下朋友。",
@@ -222,6 +507,7 @@ namespace RiftgateClient
             ["切断して終了しますか？"] = "断开连接并退出吗？",
             ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "上次没有正常退出，已把网络设置恢复原样。",
             ["Riftgate はもう起動しています。"] = "Riftgate 已经在运行了。",
+            ["管理者として動いている間は更新できません。いったん終了して開き直すと、新しい版を確かめます。"] = "以管理员身份运行时无法更新。请先退出再重新打开，会检查新版本。",
             ["自動起動の設定に失敗しました。"] = "设置开机自动启动失败。",
             ["速度テスト"] = "速度测试",
             ["測っています…（20 秒ほど）"] = "正在测试…（约 20 秒）",
@@ -231,7 +517,7 @@ namespace RiftgateClient
             ["測れませんでした"] = "测试失败",
             ["結果をコピー"] = "复制结果",
             ["コピーしました"] = "已复制",
-            ["全部のアプリを通す（Discord・ゲーム。要管理者）"] = "全局模式（所有程序，需要管理员权限）",
+            ["全部のアプリを通す（ゲーム内の動画も。要管理者）"] = "全局模式（所有程序含游戏内视频，需管理员）",
             ["PC の全部のアプリ（Discord など）が中継を通ります。"] = "电脑上的所有程序都已连接。",
             ["管理者の許可がなかったので、全部のアプリを通すモードでは接続できませんでした。"] = "没有获得管理员权限，无法以全局模式连接。",
             ["全部のアプリを通すモードを始められませんでした。ログを見てください。"] = "无法启动全局模式。请查看日志。",
@@ -244,7 +530,7 @@ namespace RiftgateClient
             ["新しい版があります。更新しないと使えません。"] = "有新版本，更新后才能使用。",
             ["更新"] = "更新",
             ["ゲームは直接つなぐ（加速器を使うとき）"] = "游戏直连（用加速器时勾选）",
-            ["ゲームは直接つなぐ（全局モードの間は効きません）"] = "游戏直连（全局模式时无效）",
+            ["ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）"] = "游戏直连（全局模式时无效）",
             ["今月の使用量："] = "本月已用：",
             ["（{0} 時点）"] = "（{0} 更新）",
             ["アップデート"] = "检查更新",
@@ -264,6 +550,35 @@ namespace RiftgateClient
 
         static readonly Dictionary<string, string> En = new Dictionary<string, string>
         {
+            ["デバイスを管理…"] = "Manage devices…",
+            ["デバイスを管理"] = "Manage devices",
+            ["このリンクで使っているデバイス（上限 {0} 台）"] = "Devices using this link (limit {0})",
+            ["このリンクで使っているデバイス（制限なし）"] = "Devices using this link (no limit)",
+            ["（このデバイス）"] = " (this device)",
+            ["（外せません）"] = "(cannot remove)",
+            ["このデバイスはいつでも外せます。ほかのデバイスは、最後に使ってから 1 日たったものだけ外せます（なくしたデバイスなど）。"] = "This device can be removed at any time. Other devices can be removed only if they have not been used for a day (such as a lost device).",
+            ["選んだデバイスの登録を外す"] = "Unregister the selected device",
+            ["閉じる"] = "Close",
+            ["読み込んでいます…"] = "Loading…",
+            ["一覧を読めませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。"] = "Could not load the list. The server may be unreachable or too old.",
+            ["選んだデバイスの登録を外しますか？\n\n外したデバイスはつながらなくなり、空いた分をほかのデバイスで使えます。"] = "Unregister the selected device?\n\nThat device will no longer connect, and the free slot can be used on another device.",
+            ["選んだデバイスの登録を外しました。"] = "The selected device was unregistered.",
+            ["（まだありません）"] = "(none yet)",
+            ["キャンセル"] = "Cancel",
+            ["このリンクは、ほかのデバイスで使われています（上限 {0} 台）。使わなくなったデバイスを選んで外すと、このデバイスで使えます。\n最後に使ってから 1 日たっていないデバイスは外せません。"] = "This link is in use on other devices (limit {0}). Select a device you no longer use and remove it to use this device.\nDevices used within the last day cannot be removed.",
+            ["外してこのデバイスで使う"] = "Remove it and use this device",
+            ["最後に使った：{0}"] = "last used: {0}",
+            ["{0} 分前"] = "{0} min ago",
+            ["{0} 時間前"] = "{0} h ago",
+            ["{0} 日前"] = "{0} days ago",
+            ["まだ使っていない"] = "not used yet",
+            ["（1 日以内に使っているので外せません）"] = "(used within a day, cannot be removed)",
+            ["そのデバイスは 1 日以内に使われているので外せませんでした。"] = "That device was used within the last day, so it could not be removed.",
+            ["このデバイスの登録を外す…"] = "Unregister this device…",
+            ["このデバイスの登録を外しますか？\n\n外すと、このデバイスではつながらなくなり、空いた分をほかのデバイスで使えます（このデバイスでまた「接続」を押すと、空きがあれば登録し直します）。"] = "Unregister this device?\n\nThis device will no longer connect, and the free slot can be used on another device (if you press Connect on this device again, it registers again when a slot is free).",
+            ["このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。"] = "This device was unregistered. You can use the same link on another device.",
+            ["登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。"] = "Could not unregister. The server may be unreachable or too old. Please try again later.",
+            ["このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"] = "This link is already used on its maximum number of devices ({0}). In the app on a device you no longer use, choose \"Unregister this device\", or ask your friend to remove one.",
             ["Riftgate"] = "Riftgate",
             ["● 未接続"] = "● Not connected",
             ["● 接続中…"] = "● Connecting…",
@@ -290,12 +605,13 @@ namespace RiftgateClient
             ["この 1 時間に、あと {0} 回切り替えられます"] = "{0} switches left this hour",
             ["切り替えの回数を使い切りました（{0}後にまた使えます）"] = "No switches left (available again in {0})",
             ["切り替え中です。終わるまでお待ちください"] = "Switching. Please wait until it finishes",
-            ["全局モードのときだけ効きます（VRChat の中の動画・yt-dlp）"] = "Only works in global mode (videos in VRChat, yt-dlp)",
+            ["「全部のアプリを通す」のときだけ効きます（VRChat の中の動画・yt-dlp）"] = "Only works in global mode (videos in VRChat, yt-dlp)",
             ["切り替えられませんでした。少したってから、もう一度試してください。"] = "Couldn't switch. Please try again in a moment.",
             ["開く"] = "Open",
             ["終了"] = "Exit",
-            ["ブラウザで YouTube などが見られます。"] = "You're connected and ready to use.",
+            ["ブラウザだけが中継を通ります（YouTube など）。"] = "You're connected and ready to use.",
             ["中国のサイトは中継を通さず、そのままつながります。"] = "Closing the window keeps it running in the tray.",
+            ["ウィンドウを閉じても、右下で動き続けます。"] = "Closing the window keeps it running in the tray.",
             ["ボタンを押すとつながります。"] = "Press the button to connect.",
             ["サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。"] = "Couldn't connect. Please ask your friend to check.",
             ["サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。"] = "Can't reach the server. It may be stopped or its IP changed. Please ask your friend.",
@@ -315,6 +631,7 @@ namespace RiftgateClient
             ["切断して終了しますか？"] = "Disconnect and exit?",
             ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "The app didn't close properly last time, so the network settings were restored.",
             ["Riftgate はもう起動しています。"] = "Riftgate is already running.",
+            ["管理者として動いている間は更新できません。いったん終了して開き直すと、新しい版を確かめます。"] = "Can't update while running as administrator. Quit and reopen the app to check for a new version.",
             ["自動起動の設定に失敗しました。"] = "Couldn't set up automatic startup.",
             ["速度テスト"] = "Speed test",
             ["測っています…（20 秒ほど）"] = "Measuring… (about 20 s)",
@@ -324,7 +641,7 @@ namespace RiftgateClient
             ["測れませんでした"] = "Couldn't measure",
             ["結果をコピー"] = "Copy result",
             ["コピーしました"] = "Copied",
-            ["全部のアプリを通す（Discord・ゲーム。要管理者）"] = "Global mode (all apps, needs admin)",
+            ["全部のアプリを通す（ゲーム内の動画も。要管理者）"] = "Global mode (all apps + game videos; admin)",
             ["PC の全部のアプリ（Discord など）が中継を通ります。"] = "All apps on this PC are connected.",
             ["管理者の許可がなかったので、全部のアプリを通すモードでは接続できませんでした。"] = "Administrator permission was not given, so global mode couldn't connect.",
             ["全部のアプリを通すモードを始められませんでした。ログを見てください。"] = "Couldn't start global mode. Please check the log.",
@@ -337,7 +654,7 @@ namespace RiftgateClient
             ["新しい版があります。更新しないと使えません。"] = "A new version is available. Update to continue.",
             ["更新"] = "Update",
             ["ゲームは直接つなぐ（加速器を使うとき）"] = "Connect games directly (with an accelerator)",
-            ["ゲームは直接つなぐ（全局モードの間は効きません）"] = "Connect games directly (no effect in global mode)",
+            ["ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）"] = "Connect games directly (no effect in global mode)",
             ["今月の使用量："] = "This month: ",
             ["（{0} 時点）"] = " (updated {0})",
             ["アップデート"] = "Check for updates",
@@ -357,6 +674,35 @@ namespace RiftgateClient
 
         static readonly Dictionary<string, string> Ko = new Dictionary<string, string>
         {
+            ["デバイスを管理…"] = "기기 관리…",
+            ["デバイスを管理"] = "기기 관리",
+            ["このリンクで使っているデバイス（上限 {0} 台）"] = "이 링크를 쓰는 기기(최대 {0}대)",
+            ["このリンクで使っているデバイス（制限なし）"] = "이 링크를 쓰는 기기(제한 없음)",
+            ["（このデバイス）"] = "(이 기기)",
+            ["（外せません）"] = "(해제 불가)",
+            ["このデバイスはいつでも外せます。ほかのデバイスは、最後に使ってから 1 日たったものだけ外せます（なくしたデバイスなど）。"] = "이 기기는 언제든 해제할 수 있습니다. 다른 기기는 마지막 사용 후 1일이 지난 것만 해제할 수 있습니다(잃어버린 기기 등).",
+            ["選んだデバイスの登録を外す"] = "선택한 기기 등록 해제",
+            ["閉じる"] = "닫기",
+            ["読み込んでいます…"] = "불러오는 중…",
+            ["一覧を読めませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。"] = "목록을 불러오지 못했습니다. 서버에 연결되지 않거나 서버 버전이 오래되었을 수 있습니다.",
+            ["選んだデバイスの登録を外しますか？\n\n外したデバイスはつながらなくなり、空いた分をほかのデバイスで使えます。"] = "선택한 기기의 등록을 해제할까요?\n\n해제한 기기는 연결할 수 없게 되고, 빈 자리를 다른 기기에서 쓸 수 있습니다.",
+            ["選んだデバイスの登録を外しました。"] = "선택한 기기의 등록을 해제했습니다.",
+            ["（まだありません）"] = "(아직 없음)",
+            ["キャンセル"] = "취소",
+            ["このリンクは、ほかのデバイスで使われています（上限 {0} 台）。使わなくなったデバイスを選んで外すと、このデバイスで使えます。\n最後に使ってから 1 日たっていないデバイスは外せません。"] = "이 링크는 다른 기기에서 사용 중입니다(최대 {0}대). 더 이상 쓰지 않는 기기를 골라 제거하면 이 기기에서 쓸 수 있습니다.\n최근 1일 안에 쓴 기기는 제거할 수 없습니다.",
+            ["外してこのデバイスで使う"] = "제거하고 이 기기에서 사용",
+            ["最後に使った：{0}"] = "마지막 사용: {0}",
+            ["{0} 分前"] = "{0}분 전",
+            ["{0} 時間前"] = "{0}시간 전",
+            ["{0} 日前"] = "{0}일 전",
+            ["まだ使っていない"] = "아직 사용 안 함",
+            ["（1 日以内に使っているので外せません）"] = "(1일 안에 사용해서 제거할 수 없음)",
+            ["そのデバイスは 1 日以内に使われているので外せませんでした。"] = "그 기기는 1일 안에 사용되어 제거하지 못했습니다.",
+            ["このデバイスの登録を外す…"] = "이 기기 등록 해제…",
+            ["このデバイスの登録を外しますか？\n\n外すと、このデバイスではつながらなくなり、空いた分をほかのデバイスで使えます（このデバイスでまた「接続」を押すと、空きがあれば登録し直します）。"] = "이 기기의 등록을 해제할까요?\n\n해제하면 이 기기로는 연결할 수 없게 되고, 빈 자리를 다른 기기에서 쓸 수 있습니다(이 기기에서 다시 \"연결\"을 누르면 자리가 있을 때 다시 등록합니다).",
+            ["このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。"] = "이 기기의 등록을 해제했습니다. 다른 기기에서 같은 링크를 쓸 수 있습니다.",
+            ["登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。"] = "등록을 해제하지 못했습니다. 서버에 연결되지 않거나 서버 버전이 오래되었을 수 있습니다. 잠시 후 다시 시도해 주세요.",
+            ["このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"] = "이 링크로 쓸 수 있는 기기 수({0}대)가 다 찼습니다. 쓰지 않는 기기의 앱에서 \"이 기기 등록 해제\"를 누르거나, 친구에게 제거해 달라고 하세요.",
             ["Riftgate"] = "Riftgate",
             ["● 未接続"] = "● 연결 안 됨",
             ["● 接続中…"] = "● 연결 중…",
@@ -383,12 +729,13 @@ namespace RiftgateClient
             ["この 1 時間に、あと {0} 回切り替えられます"] = "이번 1시간 동안 {0}번 더 바꿀 수 있습니다",
             ["切り替えの回数を使い切りました（{0}後にまた使えます）"] = "바꿀 수 있는 횟수를 다 썼습니다({0} 후에 다시 사용 가능)",
             ["切り替え中です。終わるまでお待ちください"] = "전환 중입니다. 끝날 때까지 기다려 주세요",
-            ["全局モードのときだけ効きます（VRChat の中の動画・yt-dlp）"] = "전역 모드에서만 적용됩니다(VRChat 안 동영상・yt-dlp)",
+            ["「全部のアプリを通す」のときだけ効きます（VRChat の中の動画・yt-dlp）"] = "전역 모드에서만 적용됩니다(VRChat 안 동영상・yt-dlp)",
             ["切り替えられませんでした。少したってから、もう一度試してください。"] = "바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.",
             ["開く"] = "열기",
             ["終了"] = "종료",
-            ["ブラウザで YouTube などが見られます。"] = "연결되어 바로 사용할 수 있습니다.",
+            ["ブラウザだけが中継を通ります（YouTube など）。"] = "연결되어 바로 사용할 수 있습니다.",
             ["中国のサイトは中継を通さず、そのままつながります。"] = "창을 닫아도 오른쪽 아래에서 계속 동작합니다.",
+            ["ウィンドウを閉じても、右下で動き続けます。"] = "창을 닫아도 오른쪽 아래에서 계속 동작합니다.",
             ["ボタンを押すとつながります。"] = "버튼을 누르면 연결됩니다.",
             ["サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。"] = "연결하지 못했습니다. 친구에게 확인해 달라고 하세요.",
             ["サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。"] = "서버에 닿지 않습니다. 서버가 멈췄거나 주소가 바뀌었을 수 있습니다. 친구에게 물어보세요.",
@@ -408,6 +755,7 @@ namespace RiftgateClient
             ["切断して終了しますか？"] = "연결을 끊고 종료할까요?",
             ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "지난번에 정상적으로 종료되지 않아 네트워크 설정을 원래대로 되돌렸습니다.",
             ["Riftgate はもう起動しています。"] = "Riftgate가 이미 실행 중입니다.",
+            ["管理者として動いている間は更新できません。いったん終了して開き直すと、新しい版を確かめます。"] = "관리자로 실행 중에는 업데이트할 수 없습니다. 종료한 뒤 다시 열면 새 버전을 확인합니다.",
             ["自動起動の設定に失敗しました。"] = "자동 시작 설정에 실패했습니다.",
             ["速度テスト"] = "속도 테스트",
             ["測っています…（20 秒ほど）"] = "측정 중…(약 20초)",
@@ -417,7 +765,7 @@ namespace RiftgateClient
             ["測れませんでした"] = "측정 실패",
             ["結果をコピー"] = "결과 복사",
             ["コピーしました"] = "복사했습니다",
-            ["全部のアプリを通す（Discord・ゲーム。要管理者）"] = "전역 모드(모든 프로그램, 관리자 권한 필요)",
+            ["全部のアプリを通す（ゲーム内の動画も。要管理者）"] = "전역 모드(모든 프로그램・게임 동영상, 관리자)",
             ["PC の全部のアプリ（Discord など）が中継を通ります。"] = "PC의 모든 프로그램이 연결되었습니다.",
             ["管理者の許可がなかったので、全部のアプリを通すモードでは接続できませんでした。"] = "관리자 권한을 받지 못해 전역 모드로 연결할 수 없었습니다.",
             ["全部のアプリを通すモードを始められませんでした。ログを見てください。"] = "전역 모드를 시작하지 못했습니다. 로그를 확인해 주세요.",
@@ -430,7 +778,7 @@ namespace RiftgateClient
             ["新しい版があります。更新しないと使えません。"] = "새 버전이 있습니다. 업데이트해야 사용할 수 있습니다.",
             ["更新"] = "업데이트",
             ["ゲームは直接つなぐ（加速器を使うとき）"] = "게임 직접 연결(가속기를 쓸 때)",
-            ["ゲームは直接つなぐ（全局モードの間は効きません）"] = "게임 직접 연결(전역 모드에서는 효과 없음)",
+            ["ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）"] = "게임 직접 연결(전역 모드에서는 효과 없음)",
             ["今月の使用量："] = "이번 달 사용량: ",
             ["（{0} 時点）"] = " ({0} 기준)",
             ["アップデート"] = "업데이트 확인",
@@ -517,6 +865,18 @@ namespace RiftgateClient
         }
     }
 
+    class DeviceReg { public string Id, Video, Key; }
+
+    // サーバーの返事（デバイスの登録）
+    class ActResult
+    {
+        public string Id, Video; public bool Unlimited, Full; public int Max;
+        public DateTime? Now;                                     // サーバーの今の時刻（「何日前」をサーバーの時計で数える）
+        public List<DevInfo> Devices = new List<DevInfo>();       // 台数がいっぱいのとき：このリンクを使っているデバイス
+    }
+    // 台数がいっぱいのときに見せる、このリンクを使っているデバイス（H は一覧の印。デバイスの ID そのものは見せない）
+    class DevInfo { public string H, Kind, Ipc, Ipcc; public DateTime? Seen, Added; public bool Idle; }   // Ipc：サーバーが送り元の IP で決めた、中国か（cn / other / null）。Ipcc：その IP の国のコード
+
     // ---------- 友達からもらうリンク ----------
     class VlessLink
     {
@@ -527,6 +887,8 @@ namespace RiftgateClient
 
         // 中継サーバーを IP に置き換えた写し（全局モードでは、つなぐ前に名前解決しておく。TUN の DNS を通って輪にならないように）
         public VlessLink WithHost(string ip) { var c = (VlessLink)MemberwiseClone(); c.Host = ip; return c; }
+        // つなぐときの ID（登録したデバイス専用の ID）に変えた写し。リンクの ID（招待の鍵）は、使用量などを聞くときに使う
+        public VlessLink WithId(string id) { var c = (VlessLink)MemberwiseClone(); c.Id = id; return c; }
 
         public static VlessLink Parse(string text)
         {
@@ -603,7 +965,9 @@ namespace RiftgateClient
         // 埋め込んだ xray.exe・地図データ（管理者のときは wintun.dll も）を展開する（中身が違えば上書き）
         public static void Ensure()
         {
+            if (Admin.IsElevated) SecureInstall.PrepareBin();
             Directory.CreateDirectory(Dir);
+            foreach (var old in Directory.GetFiles(Dir, "*.old-*")) try { File.Delete(old); } catch { }   // 前に入れ替えたときにどかしたもの
             var names = new List<string> { "xray.exe", "geoip.dat", "geosite.dat" };
             if (Admin.IsElevated) names.Add("wintun.dll");
             foreach (var name in names)
@@ -616,7 +980,11 @@ namespace RiftgateClient
                     var path = Path.Combine(Dir, name);
                     if (File.Exists(path) && Sha(File.ReadAllBytes(path)) == Sha(bytes)) continue;
                     KillStale();
-                    File.WriteAllBytes(path, bytes);
+                    // 使われていて上書きできないとき（ほかの人のログオンで動いているなど）も入れ替えられるよう、名前を変えてどかしてから置く
+                    var tmp = path + ".new";
+                    File.WriteAllBytes(tmp, bytes);
+                    if (File.Exists(path)) File.Move(path, path + ".old-" + Guid.NewGuid().ToString("N"));
+                    File.Move(tmp, path);
                 }
             }
         }
@@ -627,7 +995,8 @@ namespace RiftgateClient
         {
             foreach (var p in Process.GetProcessesByName("xray"))
             {
-                try { if (string.Equals(p.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(3000); } }
+                // 同じ Windows のログオン（セッション）のものだけ（ほかの人が使っている最中の Xray は止めない）
+                try { if (p.SessionId == Process.GetCurrentProcess().SessionId && string.Equals(p.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(3000); } }
                 catch { }
             }
         }
@@ -692,13 +1061,54 @@ namespace RiftgateClient
             // Windows の「プロキシを使わない宛先」でゲーム本体に直接つながせ、それでも来たものは中継を通す
         };
 
+        // 全部中継：家の中（LAN）だけ直接。ほかは全部中継を通す
+        static readonly object[] LanDirect =
+        {
+            D("domain", new[] { "geosite:private" }, "outboundTag", "direct"),
+            D("ip", new[] { "geoip:private" }, "outboundTag", "direct"),
+        };
+
+        // ロシア・イラン：アプリに入っている一覧（その国のサイト・銀行・役所・支払い）と、その国の IP は直接
+        static readonly object[] RuDirect =
+        {
+            D("domain", new[] { "geosite:category-ru", "geosite:category-gov-ru", "geosite:category-bank-ru", "geosite:located-in-ru", "geosite:tld-ru",
+                                "domain:ru", "domain:su", "domain:xn--p1ai", "geosite:private" }, "outboundTag", "direct"),
+            D("ip", new[] { "geoip:ru", "geoip:private" }, "outboundTag", "direct"),
+        };
+        static readonly object[] IrDirect =
+        {
+            D("domain", new[] { "geosite:category-ir", "geosite:category-bank-ir", "geosite:category-gov-ir", "geosite:category-payment-ir", "geosite:located-in-ir",
+                                "domain:ir", "geosite:private" }, "outboundTag", "direct"),
+            D("ip", new[] { "geoip:ir", "geoip:private" }, "outboundTag", "direct"),
+        };
+
+        // 友達がいる国のサイトは中継を通さない（銀行・役所・買い物などが、いつもの国の IP から見えるように）。
+        // place：国のコード（"" = 全部中継）。ほかの国は、その国のドメイン（.jp など）と、サーバーから受け取ったその国の IP の範囲
+        static object[] PlaceDirect(string place, IList<string> countryIps)
+        {
+            if (place == "CN") return CnDirect;
+            if (place == "RU") return RuDirect;
+            if (place == "IR") return IrDirect;
+            if (!Place.IsCode(place)) return LanDirect;
+            // .io・.tv・.me などは国に関係なく世界中で使われるので、国のドメインとしては直接にしない（その国の IP の範囲だけ）
+            var generic = new[] { "AC", "AD", "AI", "AM", "AS", "BZ", "CC", "CD", "CO", "CX", "DJ", "FM", "GG", "GL", "IM", "IO", "IS", "LA", "LI", "LY", "MD", "ME", "MS", "MU", "NU", "PW", "SC", "SH", "SO", "ST", "SU", "TK", "TO", "TV", "VC", "VG", "WS" };
+            var tld = Array.IndexOf(generic, place) >= 0 ? new string[0] : place == "GB" ? new[] { "domain:uk", "domain:gb" } : new[] { "domain:" + place.ToLowerInvariant() };
+            var ips = new List<string>(countryIps ?? new string[0]) { "geoip:private" };
+            return new object[]
+            {
+                D("domain", tld.Concat(new[] { "geosite:private" }).ToArray(), "outboundTag", "direct"),
+                D("ip", ips.ToArray(), "outboundTag", "direct"),
+            };
+        }
+
         // ふつうのモード：Windows のプロキシ設定に従うアプリ（ブラウザなど）だけ
-        public static string Config(VlessLink l, int httpPort, int socksPort, string videoUuid = null, IList<string> apps = null, IList<string> sites = null)
+        // place：友達がいる国（Place.Decide で決める。その国のサイトは直接。中国はさらに QQ・WeChat も）。countryIps：その国の IP の範囲（中国・ロシア・イラン以外）
+        public static string Config(VlessLink l, int httpPort, int socksPort, string videoUuid = null, IList<string> apps = null, IList<string> sites = null, string place = "CN", IList<string> countryIps = null)
         {
             var outbounds = new List<object> { Proxy(l), D("tag", "direct", "protocol", "freedom"), D("tag", "block", "protocol", "blackhole") };
             outbounds.AddRange(VideoOutbound(l, videoUuid));
             var rules = VideoRule(videoUuid, apps, sites);
-            rules.AddRange(CnDirect);
+            rules.AddRange(PlaceDirect(place, countryIps));
             return Json.Write(D(
                 "log", D("loglevel", "error", "access", "none"),
                 "inbounds", new[]
@@ -724,8 +1134,9 @@ namespace RiftgateClient
         // 弱めても漏れにくいよう、サイト名は中継の先で引き直す（routeOnly にしない。地元の DNS の嘘の答えに引っぱられない）
         public static readonly string[][] LeakLevels = { new[] { "dns", "misconfigtun" }, new[] { "53", "853", "misconfigtun" }, null };
 
-        public static string TunConfig(VlessLink l, int httpPort, int leakLevel = 0, string videoUuid = null, IList<string> apps = null, IList<string> sites = null)
+        public static string TunConfig(VlessLink l, int httpPort, int leakLevel = 0, string videoUuid = null, IList<string> apps = null, IList<string> sites = null, string place = "CN", IList<string> countryIps = null)
         {
+            bool china = place == "CN";
             bool hostIsIp = IPAddress.TryParse(l.Host, out _);
             var rules = new List<object>
             {
@@ -739,7 +1150,7 @@ namespace RiftgateClient
                 hostIsIp ? D("ip", new[] { l.Host }, "outboundTag", "direct") : D("domain", new[] { "full:" + l.Host }, "outboundTag", "direct"),
             };
             rules.AddRange(VideoRule(videoUuid, apps, sites));
-            rules.AddRange(CnDirect);
+            rules.AddRange(PlaceDirect(place, countryIps));
             var outbounds = new List<object> { Proxy(l), D("tag", "direct", "protocol", "freedom", "settings", D("domainStrategy", "UseIPv4")),
                                                D("tag", "block", "protocol", "blackhole"), D("tag", "dns-out", "protocol", "dns") };
             outbounds.AddRange(VideoOutbound(l, videoUuid));
@@ -751,12 +1162,10 @@ namespace RiftgateClient
             if (leak != null) tunSettings["autoSystemWfpBlockLeak"] = leak;
             return Json.Write(D(
                 "log", D("loglevel", "error", "access", "none"),
-                "dns", D("tag", "dns-internal", "queryStrategy", "UseIPv4", "servers", new object[]
-                {
-                    D("address", "223.5.5.5", "domains", new[] { "geosite:cn" }, "skipFallback", true),
-                    "1.1.1.1",
-                    "8.8.8.8",
-                }),
+                // 中国以外では、中国の DNS（223.5.5.5）は使わない
+                "dns", D("tag", "dns-internal", "queryStrategy", "UseIPv4", "servers", china
+                    ? new object[] { D("address", "223.5.5.5", "domains", new[] { "geosite:cn" }, "skipFallback", true), "1.1.1.1", "8.8.8.8" }
+                    : new object[] { "1.1.1.1", "8.8.8.8" }),
                 "inbounds", new object[]
                 {
                     HttpIn(httpPort),   // 接続の確認と速度テスト用（この PC の中だけ）
@@ -767,6 +1176,203 @@ namespace RiftgateClient
                 "outbounds", outbounds,
                 "routing", D("domainStrategy", "AsIs", "rules", rules)));
         }
+    }
+
+    // 友達がいる国を、このデバイスで決める（ホストが「自動」のとき）。決めた国のサイトは中継を通さない（銀行・役所・買い物などが、いつもの国の IP から見えるように）。
+    // 間違えたときの損が大きいのは「規制のある国（中国・ロシア・イラン）にいるのに、その国と決めない」（QQ・WeChat・銀行などが日本の IP から見える）なので、迷ったらその国にする：
+    //  1. サーバーが送り元の IP で中国と決めた → 中国
+    //  2. 規制のある国にいる強い印（時間帯・Windows の地域が中国・ロシア・イラン）→ その国（IP がほかの国でも。その国の中でほかの VPN を使うと IP がほかの国になるため）
+    //  3. Google・YouTube に直接（中継を通さず）つないでみる。どちらもつながらない → 中国（検閲のあるネットワーク）。IP がロシア・イランならその国
+    //  4. つながる → サーバーが送り元の IP で決めた国。まだ無ければ Windows の「国または地域」の国（つないだ直後に IP で確かめ直す）。それも無ければ全部中継
+    // 表示の言語・形式（簡体字中国語など）は使わない（その国の外で、その国の言葉の形式を使っている人を間違えるため）
+    static class Place
+    {
+        [DllImport("kernel32.dll")] static extern int GetUserGeoID(int geoClass);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetGeoInfo(int location, int geoType, StringBuilder data, int length, ushort langId);
+
+        public static bool IsCode(string c) => c != null && c.Length == 2 && c[0] >= 'A' && c[0] <= 'Z' && c[1] >= 'A' && c[1] <= 'Z';
+
+        // hostPlace：ホストの設定（null / auto = 自動、none = 全部中継、国のコード）。last：前に決めた国。
+        // ipc：サーバーが送り元の IP で決めた、中国か（cn / other / null）。ipcc：その IP の国のコード（null はまだ・わからない）
+        // 戻り値：国のコード（"" = 全部中継）
+        public static string Decide(string hostPlace, string last, string ipc, string ipcc, out string why)
+        {
+            if (hostPlace == "cn") hostPlace = "CN";   // 前の版の設定
+            if (hostPlace == "other") hostPlace = "none";
+            if (hostPlace == "none") { why = "host: none"; return ""; }
+            if (IsCode(hostPlace)) { why = "host: " + hostPlace; return hostPlace; }
+            if (ipc == "cn") { why = "auto: ip cn"; return "CN"; }
+            var sign = CensoredSign(out var reason);
+            if (sign != null) { why = "auto: " + reason + " " + sign; return sign; }
+            // 中国かどうかは Xray の一覧（ipc）で決める（登録機関の一覧の CN は、中国の会社の海外の IP のことがある）
+            string ipCode = IsCode(ipcc) && ipcc != "CN" ? ipcc : null;
+            string ip = ipCode != null ? "ip " + ipCode + ", " : ipc == "other" ? "ip other, " : "";
+            // 中継の仮想ネットワークカードが残っていると、Google に中継を通って届いてしまうので試さない。
+            // 前が規制のある国でなければ IP の国にする（旅行・回線の切り替え。規制のある国と決めたものは崩さない＝前の答えのまま）
+            if (TunUp())
+            {
+                bool lastCensored = last == "CN" || last == "RU" || last == "IR";
+                if (ipCode != null && !lastCensored) { why = "auto: " + ip + "tun up"; return ipCode; }
+                why = "auto: " + ip + "tun still up, keep last";
+                return last ?? "";
+            }
+            bool open = GoogleDirect();   // ログは QQ などで送られることがあるので、サイト名は書かない
+            if (!open) { why = "auto: " + ip + "probe failed"; return ipCode == "RU" || ipCode == "IR" ? ipCode : "CN"; }
+            if (ipCode != null) { why = "auto: " + ip + "probe ok"; return ipCode; }
+            var home = HomeCountry();
+            if (home != null && home != "CN") { why = "auto: " + ip + "probe ok, windows region " + home; return home; }
+            why = "auto: " + ip + "probe ok";
+            return "";
+        }
+
+        // ホストに知らせる決め手の短い名前（ホストの「デバイス」一覧に出す。理由の文そのものは送らない）
+        public static string Code(string why)
+        {
+            if (why == null) return "";
+            if (why.StartsWith("host")) return "host";
+            if (why.Contains(" ip ")) return "ip";
+            if (why.Contains("timezone")) return "tz";
+            if (why.Contains("region")) return "region";
+            if (why.Contains("language")) return "lang";
+            if (why.Contains("keep")) return "keep";
+            if (why.Contains("probe")) return "probe";
+            return "";
+        }
+
+        // 規制のある国（中国・ロシア・イラン）にいる強い印。表示の言語・形式は入れない（上の説明）
+        static string CensoredSign(out string reason)
+        {
+            reason = "timezone";
+            try
+            {
+                switch (TimeZoneInfo.Local.Id)
+                {
+                    case "China Standard Time": return "CN";
+                    case "Iran Standard Time": return "IR";
+                    case "Russian Standard Time": return "RU";   // モスクワ
+                }
+            }
+            catch { }
+            reason = "windows region";
+            var home = HomeCountry();
+            return home == "CN" || home == "RU" || home == "IR" ? home : null;
+        }
+
+        // Windows の設定の「国または地域」（JP など。わからなければ null）
+        static string HomeCountry()
+        {
+            try
+            {
+                int id = GetUserGeoID(16);   // 16 = 国
+                if (id <= 0) return null;
+                var sb = new StringBuilder(8);
+                if (GetGeoInfo(id, 4, sb, sb.Capacity, 0) <= 0) return null;   // 4 = 2 文字の国のコード
+                var c = sb.ToString().ToUpperInvariant();
+                return IsCode(c) ? c : null;
+            }
+            catch { return null; }
+        }
+
+        static bool TunUp()
+        {
+            try
+            {
+                return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Any(n =>
+                    (n.Name == "Riftgate" || n.Description.StartsWith("Riftgate")) && n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up);
+            }
+            catch { return false; }
+        }
+
+        // 直接（中継・Windows のプロキシを通さず）Google か YouTube につながるか。どちらも中国では止められている。
+        // 一度の失敗（電波・混雑）で中国と間違えないよう、2 つを同時に試し、どちらもだめならもう一度試す
+        public static bool GoogleDirect()
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                if (round > 0) System.Threading.Thread.Sleep(1000);
+                var a = System.Threading.Tasks.Task.Run(() => Reach204("https://www.google.com/generate_204"));
+                var b = System.Threading.Tasks.Task.Run(() => Reach204("https://www.youtube.com/generate_204"));
+                System.Threading.Tasks.Task.WaitAll(a, b);
+                if (a.Result || b.Result) return true;
+            }
+            return false;
+        }
+
+        static bool Reach204(string url)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Proxy = null;
+                req.Timeout = 4000;
+                req.ReadWriteTimeout = 4000;
+                req.KeepAlive = false;
+                req.AllowAutoRedirect = false;
+                using (var res = (HttpWebResponse)req.GetResponse()) return (int)res.StatusCode == 204;
+            }
+            catch { return false; }
+        }
+    }
+
+    // 国ごとの IP の範囲（サーバーから受け取ったもの。中国・ロシア・イランはアプリの一覧を使うので要らない）
+    static class CountryIps
+    {
+        // 管理者として動くときは、管理者だけのフォルダに置く（読むときは、無ければ自分のフォルダのものを読むだけ）
+        static string File(string cc) => Path.Combine(Admin.IsElevated ? Paths.SecureRun : Paths.Data, "cc-" + cc + ".txt");
+        static string UserFile(string cc) => Path.Combine(Paths.Data, "cc-" + cc + ".txt");
+
+        // 形の正しい CIDR だけ。1 つでもおかしければ使わない
+        public static List<string> Parse(string text)
+        {
+            var list = new List<string>();
+            foreach (var raw in (text ?? "").Split('\n'))
+            {
+                var s = raw.Trim();
+                if (s.Length == 0) continue;
+                int slash = s.IndexOf('/');
+                // 広すぎる範囲（IPv4 は /8、IPv6 は /16 より広い）は受け取らない（サーバーも分けて送る。0.0.0.0/0 などで全部が直接にならないように）。
+                // 数字以外の字・スコープ付きの IPv6（%）も受け取らない（Xray が読めずにつなげなくなるのを防ぐ）
+                if (slash <= 0 || s.IndexOf('%') >= 0 || !System.Text.RegularExpressions.Regex.IsMatch(s, "^[0-9a-fA-F:.]+/[0-9]{1,3}$")
+                    || !IPAddress.TryParse(s.Substring(0, slash), out var a) || !int.TryParse(s.Substring(slash + 1), out var p)) return null;
+                bool v4 = a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
+                if (p < (v4 ? 8 : 16) || p > (v4 ? 32 : 128) || !v4 && a.ScopeId != 0) return null;
+                if (v4 && !System.Text.RegularExpressions.Regex.IsMatch(s, @"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}/")) return null;   // 頭に 0 の付いた数は受け取らない
+                list.Add(a + "/" + p);
+                if (list.Count > 100000) return null;
+            }
+            return list.Count > 0 ? list : null;
+        }
+
+        public static void Save(string cc, List<string> list)
+        {
+            XrayProcess.PrepareConfigDir();
+            var tmp = File(cc) + ".tmp";
+            System.IO.File.WriteAllText(tmp, string.Join("\n", list) + "\n", Encoding.ASCII);
+            if (System.IO.File.Exists(File(cc))) System.IO.File.Delete(File(cc));
+            System.IO.File.Move(tmp, File(cc));
+        }
+
+        // この PC に置いてある一覧（無ければ null）
+        public static List<string> Load(string cc)
+        {
+            try
+            {
+                if (!Place.IsCode(cc)) return null;
+                if (System.IO.File.Exists(File(cc))) return Parse(System.IO.File.ReadAllText(File(cc), Encoding.ASCII));
+                return Admin.IsElevated ? Parse(SafeFile.ReadUserText(UserFile(cc), Encoding.ASCII, 20_000_000)) : null;
+            }
+            catch { return null; }
+        }
+
+        // 受け取り直したほうがよいか（無い・7 日より古い）
+        public static bool Stale(string cc)
+        {
+            try { return !System.IO.File.Exists(File(cc)) || DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(File(cc)) > TimeSpan.FromDays(7); }
+            catch { return true; }
+        }
+
+        // サーバーから受け取る一覧が要る国か（中国・ロシア・イランはアプリの一覧、全部中継は要らない）
+        public static bool Needed(string cc) => Place.IsCode(cc) && cc != "CN" && cc != "RU" && cc != "IR";
     }
 
     // アプリが落ちても xray を道連れにする（Job オブジェクト）、xray を行儀よく止める（Ctrl+C を送る）
@@ -862,13 +1468,16 @@ namespace RiftgateClient
 
         // 設定ファイル（鍵入り）は、本人だけ（管理者のときは管理者だけ）が読める場所に書き、Xray が読んだら消す。
         // 標準入力で渡さないのは、.NET Framework が環境によって先頭に BOM を付けてしまい、Xray が読めないため
-        public static string ConfigFile => Path.Combine(Admin.IsElevated ? Path.Combine(Paths.SecureBin, "run") : Paths.Data, "config.json");
+        public static string ConfigFile => Path.Combine(Admin.IsElevated ? Paths.SecureRun : Paths.Data, "config.json");
 
         public static void DeleteConfig() { try { File.Delete(ConfigFile); } catch { } }
 
+        static bool prepared;
         public static void PrepareConfigDir()
         {
-            if (!Admin.IsElevated) return;
+            if (!Admin.IsElevated || prepared && Directory.Exists(Path.GetDirectoryName(ConfigFile))) return;
+            prepared = true;
+            SecureInstall.PrepareBin();   // 親のフォルダを先に作る（.NET は途中のフォルダにも同じ「管理者だけ」の決まりを付けてしまうため）
             // Program Files の中に、SYSTEM と管理者だけが読み書きできるフォルダを作る（普通のユーザーには読めない・すり替えられない）
             var dir = Path.GetDirectoryName(ConfigFile);
             var sec = new System.Security.AccessControl.DirectorySecurity();
@@ -894,7 +1503,17 @@ namespace RiftgateClient
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
-            psi.EnvironmentVariables["XRAY_LOCATION_ASSET"] = Xray.Dir;
+            // 環境変数は、決まったものだけを渡す（XRAY_LOCATION_CONFDIR などで、管理者の Xray に別の設定を読ませられないように）
+            var env = psi.EnvironmentVariables;
+            string sysRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            env.Clear();
+            env["SystemRoot"] = sysRoot; env["windir"] = sysRoot;
+            env["SystemDrive"] = Path.GetPathRoot(sysRoot).TrimEnd('\\');
+            env["PATH"] = Environment.SystemDirectory + ";" + sysRoot;
+            string tmpDir = Admin.IsElevated ? Paths.SecureRun : Path.GetTempPath();
+            env["TEMP"] = tmpDir; env["TMP"] = tmpDir;
+            env["XRAY_LOCATION_ASSET"] = Xray.Dir;
+            env["xray.location.asset"] = Xray.Dir;
             proc = new Process { StartInfo = psi };
             // ログにはエラーだけ（見たサイトなどを残さない。TUN の「外への通信を止めた」行には行き先が入るので残さない）
             DataReceivedEventHandler h = (s, e) =>
@@ -964,7 +1583,36 @@ namespace RiftgateClient
                     Server = k?.GetValue("ProxyServer") as string,
                     Override = k?.GetValue("ProxyOverride") as string,
                     AutoConfigUrl = k?.GetValue("AutoConfigURL") as string,
+                    AutoDetect = AutoDetectOn(),
                 };
+        }
+
+        // 「設定を自動的に検出する」（WPAD）。オンのままだと、同じネットワークの機器が配るプロキシの決まり（PAC）が
+        // このアプリのプロキシより先に使われ、中継を通らなくなることがある。Connections の DefaultConnectionSettings の 9 バイト目の 0x08
+        const string ConnKey = Key + @"\Connections";
+        static bool? AutoDetectOn()
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(ConnKey))
+                return k?.GetValue("DefaultConnectionSettings") is byte[] b && b.Length >= 12 ? (b[8] & 0x08) != 0 : (bool?)null;
+        }
+
+        // 印だけを変えた写し（変える必要が無ければ null）。4〜7 バイト目の数は、変えたことを知らせるため 1 つ増やす
+        static byte[] WithAutoDetect(byte[] b, bool on)
+        {
+            if (b == null || b.Length < 12 || ((b[8] & 0x08) != 0) == on) return null;
+            var c = (byte[])b.Clone();
+            c[8] = on ? (byte)(c[8] | 0x08) : (byte)(c[8] & 0xF7);
+            Array.Copy(BitConverter.GetBytes(unchecked(BitConverter.ToUInt32(c, 4) + 1)), 0, c, 4, 4);
+            return c;
+        }
+
+        static void SetAutoDetect(bool on)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(ConnKey))
+            {
+                var c = WithAutoDetect(k.GetValue("DefaultConnectionSettings") as byte[], on);
+                if (c != null) k.SetValue("DefaultConnectionSettings", c, RegistryValueKind.Binary);
+            }
         }
 
         // 今の Windows の設定が、このアプリが入れたものか
@@ -985,6 +1633,7 @@ namespace RiftgateClient
                 k.SetValue("ProxyOverride", Bypass(gameDirect), RegistryValueKind.String);
                 k.DeleteValue("AutoConfigURL", false); // PAC があるとそちらが優先されて中継を通らないため、つないでいる間だけ外す
             }
+            try { SetAutoDetect(false); } catch { }   // WPAD も同じ理由で、つないでいる間だけ切る
             Notify();
         }
 
@@ -1007,6 +1656,7 @@ namespace RiftgateClient
                     if (b.AutoConfigUrl != null) k.SetValue("AutoConfigURL", b.AutoConfigUrl, RegistryValueKind.String);
                 }
             }
+            if (b?.AutoDetect == true) try { SetAutoDetect(true); } catch { }   // 元がオンだったときだけ戻す
             Notify();
         }
     }
@@ -1036,10 +1686,14 @@ namespace RiftgateClient
         public long Left = -1;        // この 1 時間に、あと何回出口を切り替えられるか（-1 = わからない）
         public DateTime? Reset;       // 使い切ったとき、また使える時刻（UTC）
         public string MoveLink, MoveSig;   // IP が変わったときの新しいリンクと、ホストの PC の署名（確かめる前のもの）
+        public int Max = -1;                 // このリンクで使えるデバイスの数（0 = 制限なし、-1 = わからない）
+        public List<DevInfo> Devices;        // このリンクを使っているデバイス（古いサーバーなら null）
+        public string Region;              // ホストが決めた「友達がいる国」（auto / none / 国のコード。古いサーバーの cn / other は CN / none に。無ければ null）
+        public bool HomeOk = true;         // 自分で「家の回線を使う」を頼めるか（ホストが決める。古いサーバーなら true）
         public List<string> Sites, Apps;   // 家から出すサイトとアプリ（ホストが決めたもの。古いサーバーなら null）   // すべて UTC。Home：ゲームの動画を家から出す期限、Host：ホストの PC が最後に動いていた時刻、Now：サーバーの時刻
         public readonly DateTime Fetched = DateTime.UtcNow;
         // 今のサーバーの時刻（読んだときのサーバーの時刻 + それからたった時間。PC の時計がずれていても残り時間が合うように）
-        public DateTime? ServerNow => Now is DateTime n ? n + (DateTime.UtcNow - Fetched) : (DateTime?)null;
+        public DateTime? ServerNow => Now is DateTime n && Math.Abs((n - Fetched).TotalDays) < 7 ? n + (DateTime.UtcNow - Fetched) : (DateTime?)null;
         public bool HomeActive => Home is DateTime h && ServerNow is DateTime n && h > n;
         public bool HostOn => Host is DateTime h && Now is DateTime n && n - h < TimeSpan.FromMinutes(6);
     }
@@ -1066,19 +1720,173 @@ namespace RiftgateClient
             return req;
         }
 
-        static Dictionary<string, object> GetJson(int port, string path)
+        static Dictionary<string, object> GetJson(int port, string path, bool quiet = false)
         {
             try
             {
                 using (var res = (HttpWebResponse)Req(port, path, 15000).GetResponse())
                 using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
                 {
-                    var buf = new char[8192];
+                    var buf = new char[32768];
                     int n = r.ReadBlock(buf, 0, buf.Length);   // 小さい表だけ（大きすぎるものは読まない）
                     return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(new string(buf, 0, n));
                 }
             }
-            catch (Exception ex) { Log.Write("info " + path.Split('/')[1] + ": " + ex.Message); return null; }
+            catch (Exception ex) { if (!quiet) Log.Write("info " + path.Split('/')[1] + ": " + ex.Message); return null; }
+        }
+
+        // このデバイスを登録する（招待の鍵＝リンクの ID で頼み、このデバイス専用の ID をもらう）。
+        // 返事が無い・古いサーバー（登録が無い）なら null（そのときはリンクの ID のままつなぐ）
+        public static ActResult Activate(int port, string invite, string key)
+        {
+            if (!Guid.TryParse(invite, out var g) || key == null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[0-9a-f]{16}$")) return null;
+            try
+            {
+                var req = Req(port, "/u/" + g + "/activate/win/" + key, 15000);
+                req.Method = "POST";
+                req.ContentLength = 0;
+                using (var res = (HttpWebResponse)req.GetResponse()) { }
+            }
+            catch (Exception ex) { Log.Write("activate: " + ex.Message); return null; }
+            // サーバーは届いたらすぐ決める。決めるときに中継を入れ直すので、途中で 1 回切れることがある（そのあいだは読み直す）
+            for (int i = 0; i < 20; i++)
+            {
+                System.Threading.Thread.Sleep(1500);
+                var o = GetJson(port, "/u/" + g + "/activate/" + key, quiet: true);
+                if (o == null) continue;
+                var r = new ActResult { Max = (int)Math.Max(0, Num(o, "max")) };
+                if (o.TryGetValue("unlimited", out var u) && u is bool ub && ub) { r.Unlimited = true; return r; }
+                if (o.TryGetValue("error", out var e) && e as string == "full")
+                {
+                    r.Full = true;
+                    r.Now = When(o, "now");
+                    r.Devices = Devs(o, "devices");
+                    return r;
+                }
+                if (o.TryGetValue("id", out var id) && Guid.TryParse(id as string, out var ig) && o.TryGetValue("video", out var v) && Guid.TryParse(v as string, out var vg))
+                {
+                    r.Id = ig.ToString(); r.Video = vg.ToString(); return r;
+                }
+                return null;   // unknown など
+            }
+            Log.Write("activate: no answer");
+            return null;
+        }
+
+        // デバイスの一覧（形の正しいものだけ、10 台まで）
+        static List<DevInfo> Devs(Dictionary<string, object> o, string k)
+        {
+            var list = new List<DevInfo>();
+            if (o.TryGetValue(k, out var dl) && dl is System.Collections.ArrayList arr)
+                foreach (var x in arr)
+                    if (x is Dictionary<string, object> d && d.TryGetValue("h", out var hv) && hv is string hs && System.Text.RegularExpressions.Regex.IsMatch(hs, "^[0-9a-f]{12}$") && list.Count < 10)
+                        list.Add(new DevInfo
+                        {
+                            H = hs, Kind = d.TryGetValue("kind", out var kv) && kv as string == "android" ? "android" : "win",
+                            Seen = When(d, "seen"), Added = When(d, "added"), Idle = d.TryGetValue("idle", out var iv) && iv is bool ib && ib,
+                            Ipc = d.TryGetValue("ipc", out var pv) && (pv as string == "cn" || pv as string == "other") ? (string)pv : null,
+                            Ipcc = d.TryGetValue("ipcc", out var cv) && Place.IsCode(cv as string) ? (string)cv : null,
+                        });
+            return list;
+        }
+
+        static DateTime? When(Dictionary<string, object> o, string k) =>
+            o.TryGetValue(k, out var v) && v is string s && DateTime.TryParseExact(s, "yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t) ? t : (DateTime?)null;
+
+        // 台数がいっぱいのとき、使っていないデバイス（1 日使っていないもの）を外す。外すデバイスは一覧の印（h）で選ぶ。
+        // "ok"：外した（もう無かったときも）、"recent"：1 日以内に使われていて外せない、null：返事が無い・古いサーバー
+        public static string Kick(int port, string invite, string key, string h)
+        {
+            if (!Guid.TryParse(invite, out var g) || key == null || h == null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[0-9a-f]{16}$") || !System.Text.RegularExpressions.Regex.IsMatch(h, "^[0-9a-f]{12}$")) return null;
+            try
+            {
+                var req = Req(port, "/u/" + g + "/kick/" + key + "/" + h, 15000);
+                req.Method = "POST";
+                req.ContentLength = 0;
+                using (var res = (HttpWebResponse)req.GetResponse()) { }
+            }
+            catch (Exception ex) { Log.Write("kick: " + ex.Message); return null; }
+            for (int i = 0; i < 20; i++)
+            {
+                System.Threading.Thread.Sleep(1500);
+                var o = GetJson(port, "/u/" + g + "/activate/" + key, quiet: true);
+                if (o == null) continue;
+                if (o.TryGetValue("kicked", out var k) && k is bool kb && kb) return "ok";
+                var err = o.TryGetValue("error", out var e) ? e as string : null;
+                if (err == "gone") return "ok";
+                if (err == "recent") return "recent";
+                return null;
+            }
+            Log.Write("kick: no answer");
+            return null;
+        }
+
+        // このデバイスで決めた国（国のコード / "" = 全部中継）と決め手を、ホストに知らせる（ホストの「デバイス」一覧に出すだけ）。
+        // このデバイスだけが持つ鍵で知らせる。返事があれば（古いサーバーの「知らない」も）true、届かなければ false
+        public static bool Report(int port, string invite, string key, string place, string code)
+        {
+            if (!Guid.TryParse(invite, out var g) || key == null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[0-9a-f]{16}$")
+                || Array.IndexOf(new[] { "host", "tz", "region", "lang", "net", "sim", "keep", "probe", "ip" }, code) < 0
+                || !(place == "" || Place.IsCode(place))) return true;
+            try
+            {
+                var req = Req(port, "/u/" + g + "/report/" + key + "/" + (place == "" ? "none" : place) + "/" + code, 15000);
+                req.Method = "POST";
+                req.ContentLength = 0;
+                using (var res = (HttpWebResponse)req.GetResponse()) { }
+                return true;
+            }
+            catch (WebException ex) when (ex.Response != null) { ex.Response.Dispose(); return true; }
+            catch { return false; }
+        }
+
+        // 国の IP の範囲（1 行 1 つの CIDR）をサーバーから受け取って、この PC に置く（その国のサイトを中継に通さないのに使う）。
+        // 受け取れて置けたら true
+        public static bool FetchCountryIps(int port, string invite, string cc)
+        {
+            if (!Guid.TryParse(invite, out var g) || !Place.IsCode(cc)) return false;
+            try
+            {
+                string text;
+                using (var res = (HttpWebResponse)Req(port, "/u/" + g + "/cc/" + cc, 30000).GetResponse())
+                using (var r = new StreamReader(res.GetResponseStream(), Encoding.ASCII))
+                {
+                    var buf = new char[8 * 1024 * 1024];   // 大きすぎるものは読まない（アメリカでも 1 MB ほど）
+                    int n = r.ReadBlock(buf, 0, buf.Length);
+                    if (n >= buf.Length) return false;
+                    text = new string(buf, 0, n);
+                }
+                var list = CountryIps.Parse(text);
+                if (list == null) return false;
+                CountryIps.Save(cc, list);
+                return true;
+            }
+            catch (WebException ex) when (ex.Response is HttpWebResponse hr && hr.StatusCode == HttpStatusCode.NotFound) { ex.Response.Dispose(); return false; }   // 古いサーバー・その国の一覧がまだ無い
+            catch (Exception ex) { Log.Write("country list: " + ex.Message); return false; }
+        }
+
+        // このデバイスの登録を外す（ライセンスの「この PC の認証を外す」と同じ）。このデバイスだけが持つ鍵で頼む。
+        // 外せたら true。返事が無い・古いサーバーなら false
+        public static bool Deactivate(int port, string invite, string key)
+        {
+            if (!Guid.TryParse(invite, out var g) || key == null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[0-9a-f]{16}$")) return false;
+            try
+            {
+                var req = Req(port, "/u/" + g + "/deactivate/" + key, 15000);
+                req.Method = "POST";
+                req.ContentLength = 0;
+                using (var res = (HttpWebResponse)req.GetResponse()) { }
+            }
+            catch (Exception ex) { Log.Write("deactivate: " + ex.Message); return false; }
+            for (int i = 0; i < 20; i++)
+            {
+                System.Threading.Thread.Sleep(1500);
+                var o = GetJson(port, "/u/" + g + "/activate/" + key, quiet: true);
+                if (o != null && o.TryGetValue("removed", out var r) && r is bool rb && rb) return true;
+            }
+            Log.Write("deactivate: no answer");
+            return false;
         }
 
         static long Num(Dictionary<string, object> o, string k) =>
@@ -1103,7 +1911,11 @@ namespace RiftgateClient
             return new UsageInfo { Used = used, Cap = cap, Updated = upd, Video = video, Home = Utc(o, "home"), Host = Utc(o, "host"), Now = Utc(o, "now"), Queue = Math.Max(0, Num(o, "queue")), Waiting = Math.Max(0, Num(o, "waiting")),
                                    Left = o.ContainsKey("left") ? Num(o, "left") : -1, Reset = Utc(o, "reset"),
                                    Sites = Strings(o, "sites", Xray.ValidSite, 50), Apps = Strings(o, "apps", Xray.ValidApp, 30),
-                                   MoveLink = moveLink, MoveSig = moveSig };
+                                   MoveLink = moveLink, MoveSig = moveSig,
+                                   Region = o.TryGetValue("place", out var pl) && (pl as string == "auto" || pl as string == "none" || Place.IsCode(pl as string)) ? (string)pl
+                                          : o.TryGetValue("region", out var rg) && (rg as string == "auto" || rg as string == "cn" || rg as string == "other") ? ((string)rg == "cn" ? "CN" : (string)rg == "other" ? "none" : "auto") : null,
+                                   HomeOk = !(o.TryGetValue("home_ok", out var ho) && ho is bool hb && !hb),
+                                   Max = o.ContainsKey("max") ? (int)Math.Min(100, Num(o, "max")) : -1, Devices = o.ContainsKey("list") ? Devs(o, "list") : null };
         }
 
         // 文字列の一覧（形の正しいものだけ。1 つでもおかしければ使わない）

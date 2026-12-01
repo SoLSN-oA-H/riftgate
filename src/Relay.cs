@@ -82,7 +82,9 @@ namespace Riftgate
                         Thread.Sleep(1200);
                         try
                         {
-                            var req = (HttpWebRequest)WebRequest.Create("https://www.gstatic.com/generate_204");
+                            // 家から出る道を試すときは、家から出すサイト（YouTube）の確認用のページ（VPS は家から出すサイトだけを家へ回すため）
+                            bool ytHome = viaHome && S.HomeSiteList.Any(d => d == "youtube.com" || d == "www.youtube.com");
+                            var req = (HttpWebRequest)WebRequest.Create(ytHome ? "https://www.youtube.com/generate_204" : "https://www.gstatic.com/generate_204");
                             req.Proxy = new WebProxy("127.0.0.1", port) { Credentials = new NetworkCredential(user, pass) };
                             req.Timeout = 15000;
                             req.ReadWriteTimeout = 15000;
@@ -409,6 +411,136 @@ namespace Riftgate
 
         void TryPoll(string ip) { lock (sshGate) TryPollCore(ip); }
 
+        // ---------- 今の速さ（画面を開いている間だけ、サーバーの数字を 2 秒ごとに受け取る） ----------
+        readonly object liveLock = new object();
+        string liveIp;                       // 受け取っているサーバー（null = 止めている）
+        System.Diagnostics.Process liveProc;
+        Dictionary<string, long> livePrev;   // 前回の数字（名前 → バイト）
+        double livePrevT;                    // 前回のサーバーの時刻（秒）
+        DateTime lastLiveAt = DateTime.MinValue;
+        DateTime lastLiveError = DateTime.MinValue;
+        public event Action LiveUpdated;
+
+        // on：受け取る（今のサーバーから）。何度呼んでもよい（同じなら何もしない）
+        public void Live(bool on)
+        {
+            lock (liveLock)
+            {
+                string ip = on && S.Current != null && Ssh.ValidIp(S.Current.Ip) ? S.Current.Ip : null;
+                if (ip == liveIp) return;
+                liveIp = ip;
+                try { liveProc?.Kill(); } catch { }
+                liveProc = null;
+                if (ip != null) new Thread(() => LiveLoop(ip)) { IsBackground = true }.Start();
+            }
+        }
+
+        void LiveLoop(string ip)
+        {
+            int fails = 0;
+            while (true)
+            {
+                lock (liveLock) if (liveIp != ip) return;
+                var start = DateTime.UtcNow;
+                livePrev = null;
+                try
+                {
+                    Ssh.Stream(ip, "/usr/bin/python3 -u -", Ssh.LiveScript,
+                        p => { lock (liveLock) { if (liveIp != ip) { try { p.Kill(); } catch { } } else liveProc = p; } },
+                        l => { try { OnLive(l); } catch (Exception) { } });   // 1 行がおかしくても、受け取りは続ける
+                }
+                catch (Exception ex)
+                {
+                    if (DateTime.UtcNow - lastLiveError > TimeSpan.FromHours(1)) { lastLiveError = DateTime.UtcNow; Log.Write(L.T("今の速さの受け取りに失敗: ") + ex.Message); }
+                }
+                // すぐ切れたときは、だんだん間をあけてつなぎ直す（最大 1 分）
+                fails = DateTime.UtcNow - start < TimeSpan.FromMinutes(1) ? Math.Min(fails + 1, 12) : 0;
+                for (int i = 0; i < Math.Max(1, fails * 5) * 10; i++)
+                {
+                    lock (liveLock) if (liveIp != ip) return;
+                    Thread.Sleep(100);
+                }
+            }
+        }
+
+        static readonly System.Text.RegularExpressions.Regex OwnerTail = new System.Text.RegularExpressions.Regex("([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$");
+        static readonly System.Text.RegularExpressions.Regex DevName = new System.Text.RegularExpressions.Regex("^[dv]:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):[0-9a-f-]{36}$");
+
+        // サーバーからの 1 行：{"t": サーバーの時刻, "s": {名前: そこまでのバイト数}}
+        void OnLive(string line)
+        {
+            Dictionary<string, object> o;
+            try { o = Json.Obj(line); } catch { return; }
+            if (o == null || !o.TryGetValue("t", out var tv) || !double.TryParse(Convert.ToString(tv, System.Globalization.CultureInfo.InvariantCulture),
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t)) return;
+            if (!o.TryGetValue("s", out var sv) || !(sv is Dictionary<string, object> s) || s.Count > 5000) return;
+            var cur = new Dictionary<string, long>();
+            foreach (var kv in s)
+                if (kv.Key.Length <= 100 && long.TryParse(Convert.ToString(kv.Value, System.Globalization.CultureInfo.InvariantCulture), out var v) && v >= 0) cur[kv.Key] = v;
+            var prev = livePrev; double dt = t - livePrevT;
+            livePrev = cur; livePrevT = t;
+            if (prev == null || dt < 0.5 || dt > 30) return;
+            // 数字が戻った（通信量係が 1 分ごとに読んで 0 に戻す）回は、速さを変えない（その回だけ少なく見えてしまうため）
+            if (cur.Any(kv => prev.TryGetValue(kv.Key, out var pv) && kv.Value < pv)) return;
+            var perFriend = new Dictionary<string, long>();
+            var perDev = new Dictionary<string, long>();
+            foreach (var kv in cur)
+            {
+                if (!prev.TryGetValue(kv.Key, out var pv)) continue;   // 初めて出た名前は、いつからの数字かわからないので数えない
+                long d = kv.Value - pv;
+                if (d <= 0) continue;
+                var m = OwnerTail.Match(kv.Key);
+                if (m.Success) perFriend[m.Groups[1].Value] = (perFriend.TryGetValue(m.Groups[1].Value, out var a) ? a : 0) + d;
+                var dm = DevName.Match(kv.Key);
+                if (dm.Success) perDev[dm.Groups[1].Value] = (perDev.TryGetValue(dm.Groups[1].Value, out var b) ? b : 0) + d;
+            }
+            var now = DateTime.UtcNow;
+            var stamp = now.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            foreach (var f in S.Friends.ToList())
+            {
+                f.Rate = (long)((perFriend.TryGetValue(f.Uuid, out var fb) ? fb : 0) / dt);
+                f.RateAt = now;
+                foreach (var d in (f.Devices ?? new List<Device>()).ToList())
+                {
+                    long db = perDev.TryGetValue(d.Id, out var x) ? x : 0;
+                    d.Rate = (long)(db / dt);
+                    if (db > 0) d.Seen = stamp;
+                }
+            }
+            lastLiveAt = now;
+            LiveUpdated?.Invoke();
+        }
+        DateTime lastRead = DateTime.MinValue;   // 前回、通信量を読んだ時刻（UTC）
+
+        // サーバーが決めたデバイスの一覧を、控えに写す（外したデバイスは、サーバーが消すまで出さない）
+        void SyncDevices(Dictionary<string, List<Device>> devices)
+        {
+            // 友達の ID・動画用 ID・家へのトンネルなどと同じ ID、ほかのデバイスと重なる ID は受け取らない
+            // （乗っ取られたサーバーが送ってきても、Xray の設定が壊れて書き換えられなくならないように）
+            var taken = new HashSet<string>(S.Friends.SelectMany(x => new[] { x.Uuid, x.VideoUuid }).Concat(new[] { S.BridgeUuid, S.SelfTestUuid, S.SelfTestHomeUuid })
+                                             .Where(x => !string.IsNullOrEmpty(x)), StringComparer.OrdinalIgnoreCase);
+            foreach (var f in S.Friends)
+            {
+                var before = f.Devices ?? new List<Device>();
+                // 使える数より多くは受け取らない（乗っ取られたサーバーが、架空のデバイスを登録して控えに残せないように）
+                int max = Settings.MaxDevicesOf(f) > 0 ? Math.Max(Settings.MaxDevicesOf(f), before.Count) : 10;
+                var now = (devices.TryGetValue(f.Uuid, out var l) ? l : new List<Device>())
+                          .Where(d => !string.Equals(d.Id, d.Video, StringComparison.OrdinalIgnoreCase) && taken.Add(d.Id) && taken.Add(d.Video)).Take(Math.Min(max, 10)).ToList();
+                var added = now.Where(d => !before.Any(o => o.Id == d.Id)).ToList();
+                // 友達が自分のアプリから外したデバイス（この PC で外したものは除く）
+                var gone = before.Where(o => !now.Any(d => d.Id == o.Id) && !S.RemovedDevices.Contains(o.Id)).ToList();
+                f.Devices = now.Where(d => !S.RemovedDevices.Contains(d.Id)).ToList();
+                foreach (var d in added.Where(d => !S.RemovedDevices.Contains(d.Id)))
+                    Log.Write(L.F("「{0}」のデバイスが登録されました（{1}）", f.Name, d.Kind == "android" ? "Android" : "Windows"));
+                foreach (var d in gone)
+                    Log.Write(L.F("「{0}」が自分のデバイスの登録を外しました（{1}）", f.Name, d.Kind == "android" ? "Android" : "Windows"));
+                // 一度でも登録した友達は、全部外しても招待の鍵だけでは出られないままにする（サーバーも同じ）
+                if (f.Devices.Count > 0 && !f.StrictInvite) f.StrictInvite = true;
+            }
+            // サーバーから消えたデバイスは、もう送らなくてよい
+            S.RemovedDevices = S.RemovedDevices.Where(id => devices.Values.Any(l => l.Any(d => d.Id == id))).ToList();
+        }
+
         // サーバーの通信量係に渡す表：今月・1 人あたりの上限・友達ごとの今月の使用量・友達の一覧。
         // PC がオフの間は、サーバーがこれを元に数え続け、上限を超えた友達を止め、月が替わったら戻す
         // 友達が自分のアプリから「ゲームの動画を家から出す」を選んだもの。サーバーに置かれたお願いを、ここで実際の設定にする
@@ -422,6 +554,8 @@ namespace Riftgate
                 int minutes = kv.Value.Item1;
                 long age = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - kv.Value.Item2;
                 if (age > 15 * 60 || age < -15 * 60) { Log.Write(L.F("「{0}」からの出口の変更は古いので使いませんでした", f.Name)); continue; }
+                // 家から出すのを許可していない友達（ふつうに戻すお願いは受ける）
+                if (minutes > 0 && !S.HomeAllowedFor(f)) { Log.Write(L.F("「{0}」は家から出すのを許可していないので、出口の変更を使いませんでした", f.Name)); continue; }
                 // 切り替えるたびにサーバーを入れ直す（ほかの友達も一瞬切れる）ので、1 人 1 時間に MaxFriendChangesPerHour 回まで
                 var times = RecentChanges(f);
                 if (times.Count >= MaxFriendChangesPerHour) { Log.Write(L.F("「{0}」の出口の変更が 1 時間に {1} 回を超えたので、使いませんでした", f.Name, MaxFriendChangesPerHour)); continue; }
@@ -505,6 +639,8 @@ namespace Riftgate
         public string LimitsJson() => Json.Write(new Dictionary<string, object>
         {
             ["seen"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),   // この PC が動いているか（友達のアプリに見せる）
+            ["region"] = Settings.LegacyRegion(S.RegionCode),   // 前の版の友達のアプリ用（auto / cn / other）
+            ["place"] = S.RegionCode,   // 友達がいる国（auto / none / 国のコード。友達のアプリが、その国のサイトなどを直接つなぐのに使う）
             ["waiting"] = S.HomeQueue().Count,
             ["home_sites"] = S.HomeSiteList.ToList(),   // 友達のアプリが「どのアプリのどのサイトを動画用の ID で送るか」に使う
             ["home_apps"] = S.HomeAppList.ToList(),   // 順番待ちの人数（家から出している友達のアプリに「待っている人がいる」と見せる）
@@ -520,7 +656,20 @@ namespace Riftgate
                 // 友達のアプリに「あと何回切り替えられるか」「使い切ったらいつまた使えるか」を見せる（連打しないように）
                 ["changes_left"] = Math.Max(0, MaxFriendChangesPerHour - RecentChanges(f).Count),
                 ["changes_reset"] = RecentChanges(f).Count >= MaxFriendChangesPerHour ? RecentChanges(f).Min().AddHours(1).ToString("yyyy-MM-ddTHH:mm:ssZ") : "",
+                ["max"] = Settings.MaxDevicesOf(f),   // 1 つのリンクで使えるデバイスの数（0 は制限なし）
+                ["region"] = Settings.LegacyRegion(S.RegionOf(f)),   // 前の版の友達のアプリ用
+                ["place"] = S.RegionOf(f),            // この友達がいる国（人ごとの設定が無ければ全体の設定）
+                ["home_ok"] = S.HomeAllowedFor(f),    // 友達が自分で「家から出す」を頼めるか（友達のアプリはボタンを出さない）
+                ["strict"] = f.StrictInvite,          // はじめから招待の鍵では出られない友達（false は、デバイスを登録してから）
+                // 登録したデバイスの控え（新しいサーバーは、ここから始める）
+                ["devices"] = Settings.DevicesOf(f).Select(d => (object)new Dictionary<string, object>
+                {
+                    ["id"] = d.Id, ["video"] = d.Video, ["key"] = d.Key, ["kind"] = d.Kind, ["added"] = d.Added ?? "", ["seen"] = d.Seen ?? "",
+                    // 新しいサーバーに移っても、国の判定と今月の通信量を引き継ぐ
+                    ["r"] = d.Region ?? "", ["rw"] = d.RegionWhy ?? "", ["rt"] = d.RegionAt ?? "", ["used"] = d.UsedBytes, ["um"] = d.UsedMonth ?? "",
+                }).ToList(),
             }).ToList(),
+            ["remove_devices"] = S.RemovedDevices.ToList(),   // この PC で外したデバイス（サーバーが消したと確かめるまで送り続ける）
         });
 
         // Cloudflare WARP に登録する（初回だけ。失敗したら 1 時間おいてやり直す）。登録できたらサーバーの設定を入れ直す
@@ -571,6 +720,7 @@ namespace Riftgate
                 if (srv.InfoVersion < CloudInit.InfoVersion)
                 {
                     Ssh.InstallInfo(ip);
+                    Ssh.PlaceCnList(ip, GeoCn.List());   // 送り元の IP が中国かを決めるための、中国の IP の範囲
                     srv.InfoVersion = CloudInit.InfoVersion;
                     srv.ClientSha = null;   // 入れ直したら、友達用アプリも置き直す
                     S.PushPending = true;   // Xray の設定（info.riftgate をお知らせ係へ回す決まり）も入れ直す
@@ -612,9 +762,20 @@ namespace Riftgate
                     S.UsageDay = today;
                     foreach (var f in S.Friends) f.TodayBytes = 0;
                 }
-                var usage = Ssh.QueryUsage(ip, S.ToServerBackup(), LimitsJson(), out var requests);
+                var usage = Ssh.QueryUsage(ip, S.ToServerBackup(), LimitsJson(), out var requests, out var devices);
+                if (devices != null && S.Current?.Ip == ip) SyncDevices(devices);   // 引っ越し中の古いサーバーの一覧では書き換えない
+                // 前回読んだときからの秒数（今の速さを出すため。間があきすぎたら出さない）
+                var now = DateTime.UtcNow;
+                double secs = (now - lastRead).TotalSeconds;
+                lastRead = now;
                 foreach (var f in S.Friends)
                 {
+                    long got = usage.TryGetValue(f.Uuid, out var gb) ? gb : 0;
+                    if ((now - lastLiveAt).TotalSeconds > 10)   // 2 秒ごとの数字を受け取っている間は、そちらを使う
+                    {
+                        f.Rate = secs >= 10 && secs <= 600 ? (long)(got / secs) : 0;
+                        f.RateAt = secs >= 10 && secs <= 600 ? now : DateTime.MinValue;
+                    }
                     if (!usage.TryGetValue(f.Uuid, out var b)) continue;
                     f.UsedBytes += b;
                     f.TodayBytes += b;
@@ -716,12 +877,18 @@ namespace Riftgate
                     TodayBytes = Math.Max(0, Math.Min(f.TodayBytes, 100_000_000_000_000L)),
                     CapGb = f.CapGb is int c && c >= 1 && c <= Settings.MaxCapGb ? c : (int?)null,
                     VideoUuid = IsGuid(f.VideoUuid) && f.VideoUuid != f.Uuid ? f.VideoUuid : Guid.NewGuid().ToString(),
+                    MaxDevices = f.MaxDevices is int md && md >= 0 && md <= 10 ? md : (int?)null,
+                    Devices = (f.Devices ?? new List<Device>()).Where(Device.IsValid).Take(10).ToList(),
+                    StrictInvite = f.StrictInvite,
+                    HomeAllowed = f.HomeAllowed,
+                    Region = Settings.ValidRegion(f.Region) ? Settings.NormRegion(f.Region) : null,
                 });
             }
             if (friends.Count > 200) friends = friends.Take(200).ToList();
             b.Friends = friends;
             if (b.PlanBandwidthGb < 100 || b.PlanBandwidthGb > 100_000) b.PlanBandwidthGb = 1024;
             if (b.DefaultCapGb is int d && (d < 1 || d > Settings.MaxCapGb)) b.DefaultCapGb = null;
+            b.FriendRegion = Settings.ValidRegion(b.FriendRegion) && Settings.NormRegion(b.FriendRegion) != "auto" ? Settings.NormRegion(b.FriendRegion) : null;
             return b;
         }
 
@@ -803,6 +970,12 @@ namespace Riftgate
             S.SelfTestUuid = Guid.NewGuid().ToString();
             S.SelfTestHomeUuid = Guid.NewGuid().ToString();
             S.PlanBandwidthGb = b.PlanBandwidthGb;
+            // 友達全員の決まり（Validate で形を確かめたもの。家から出すサイトとアプリは、形がおかしければ最初の決まり）
+            S.FriendRegion = b.FriendRegion;
+            S.DefaultCapGb = b.DefaultCapGb;
+            S.HomeForbidden = b.HomeForbidden;
+            S.HomeSites = b.HomeSites != null && b.HomeSites.Count > 0 && b.HomeSites.Count <= Settings.MaxHomeSites && b.HomeSites.All(Settings.ValidSite) ? b.HomeSites : null;
+            S.HomeApps = b.HomeApps != null && b.HomeApps.Count > 0 && b.HomeApps.Count <= Settings.MaxHomeApps && b.HomeApps.All(Settings.ValidApp) ? b.HomeApps : null;
             S.Friends = b.Friends;
             foreach (var f in S.Friends) f.HomeUntil = null; // 出口はすべて VPS に戻す
             S.ExcludedOnServer = new List<string>();
@@ -901,6 +1074,6 @@ namespace Riftgate
             return SelfTest(S.Current.Ip, 3, viaHome: true);
         }
 
-        public void Dispose() => home.Dispose();
+        public void Dispose() { Live(false); home.Dispose(); }
     }
 }

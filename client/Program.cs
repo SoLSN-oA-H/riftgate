@@ -46,13 +46,32 @@ namespace RiftgateClient
                 }
             }
 
+            // 管理者として動くのは、Program Files のコピー（普通のユーザーには書き換えられない）だけにする。
+            // ほかの場所から管理者で起動されたら、自分をそこに写して、そちらを起動し直す
+            // （Windows 起動時にプロキシ設定を戻すだけのとき（--restore-only）は、レジストリしか触らないのでそのまま）
+            if (Admin.IsElevated && !restoreOnly && !string.Equals(Application.ExecutablePath, Paths.SecureExe, StringComparison.OrdinalIgnoreCase))
+            {
+                try { SecureInstall.Run(args); }
+                catch (Exception ex)
+                {
+                    Log.Write("secure install: " + ex.Message);
+                    MessageBox.Show(L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。"), L.T("Riftgate"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                return;
+            }
+
             // 設定ファイル（鍵入り）は Xray が読んだらすぐ消している。前の版や、落ちたときの残りがあれば消す
-            try { File.Delete(Path.Combine(Paths.Data, "config.json")); } catch { }
+            if (!Admin.IsElevated)
+            {
+                try { File.Delete(Path.Combine(Paths.Data, "config.json")); } catch { }
+                try { File.Delete(Info.BadFile); } catch { }   // 「前の版に戻す」でどかした版
+            }
             XrayProcess.DeleteConfig();
-            try { File.Delete(Info.BadFile); } catch { }   // 「前の版に戻す」でどかした版
+            if (Admin.IsElevated) SecureInstall.CleanOld();
 
             // ダウンロードフォルダなどの古いコピーから起動されたが、アップデートで入った新しい版があるなら、そちらに任せる
-            if (!restoreOnly && !string.Equals(Application.ExecutablePath, ClientForm.InstalledExe, StringComparison.OrdinalIgnoreCase) &&
+            // （管理者のときはしない：ユーザーのフォルダの exe を管理者のまま起動しないため）
+            if (!restoreOnly && !Admin.IsElevated && !string.Equals(Application.ExecutablePath, ClientForm.InstalledExe, StringComparison.OrdinalIgnoreCase) &&
                 ClientForm.InstalledVersion() is Version iv && iv > Info.Current)
             {
                 try
@@ -106,7 +125,7 @@ namespace RiftgateClient
                     Log.Write("restored stale proxy");
                 }
 
-                ClientForm.RefreshAutoStart();
+                if (!Admin.IsElevated) ClientForm.RefreshAutoStart();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new ClientForm(s, Array.IndexOf(args, "--hidden") >= 0, notice, Array.IndexOf(args, "--connect") >= 0));

@@ -74,6 +74,59 @@ namespace Riftgate
         public string QueuedAt { get; set; }
         public int QueueMinutes { get; set; }
         public string HomeSince { get; set; }   // 今の「家から出す」を始めた時刻（UTC）。待っている人がいるとき、長く使っている人から交代する
+        // 1 つのリンクで使えるデバイスの数（null は Settings.DefaultMaxDevices、0 は制限なし）。
+        // リンクの ID は「招待の鍵」で、友達のアプリが初めてつないだとき、このデバイス専用の ID をサーバーからもらう
+        public int? MaxDevices { get; set; }
+        public List<Device> Devices { get; set; } = new List<Device>();   // 登録したデバイス（サーバーが決めたものの控え）
+        // true：はじめから招待の鍵（リンクの ID）では出られない（1.3.0 から追加した友達）。
+        // false：前からいる友達。今つないでいる古いアプリを切らないよう、デバイスを 1 台登録するまでは招待の鍵のままで使える
+        public bool StrictInvite { get; set; }
+        // 人ごとの設定（null は全体の設定に従う）
+        public bool? HomeAllowed { get; set; }   // 友達が自分のアプリから「家から出す」を頼めるか
+        public string Region { get; set; }       // この友達がいる国（auto / none / JP などの国のコード。前の版の cn / other も読む）
+        // 前回の確認からの平均の速さ（バイト/秒）と、その時刻。画面に出すだけなので保存しない
+        [ScriptIgnore] public long Rate { get; set; }
+        [ScriptIgnore] public DateTime RateAt { get; set; }
+    }
+
+    // 友達の登録したデバイス（サーバーの devices.json の控え）
+    public class Device
+    {
+        public string Id { get; set; }      // このデバイス専用の ID（サーバーでの名前は "d:" + Id + ":" + 友達の ID）
+        public string Video { get; set; }   // このデバイスの動画用の ID（"v:" + Id + ":" + 友達の ID）
+        public string Key { get; set; }     // デバイスが登録のときに出した印（同じデバイスが頼み直したら、同じ ID を返すため）
+        public string Kind { get; set; }    // win / android
+        public string Added { get; set; }   // 登録した時刻（UTC）
+        public string Seen { get; set; }    // 最後に通信があった時刻（UTC）
+        // 以下はホストの「デバイス」一覧に見せるだけ（つなぐことには使わない）
+        public string Region { get; set; }      // デバイスが知らせた国の判定（国のコード / none = 全部中継。前の版のアプリは cn / other。まだなら空）
+        public string RegionWhy { get; set; }   // その決め手（host / tz / region / lang / net / sim / keep / probe）
+        public string RegionAt { get; set; }    // 知らせた時刻（UTC）
+        public long UsedBytes { get; set; }     // UsedMonth の月の通信量
+        public string UsedMonth { get; set; }   // yyyy-MM（UTC）
+        public long Rate { get; set; }          // サーバーが前回読んだときからの速さ（バイト/秒）
+        public string IpCountry { get; set; }   // サーバーが送り元の IP で決めた国（cn / other。まだなら空）
+        public string IpCountryCode { get; set; }   // 同じ IP の国・地域のコード（JP など。IP の登録機関の一覧から。まだ・わからなければ空）
+
+        // 一覧に出す国の名前。アプリが決めた国（その国のサイトを直接つなぐ国）があればその名前。
+        // 全部中継・前の版のアプリの「中国以外」・まだ知らせていないときは、サーバーが送り元の IP で決めた国。判定が何も無ければ null
+        public static string PlaceName(Device d)
+        {
+            var r = d.Region == "cn" ? "CN" : d.Region;
+            if (CountryNames.IsCode(r)) return CountryNames.Name(r);
+            // 登録機関の一覧の CN は、中国かどうかの判定（Xray の一覧）と合うときだけ（中国の会社の海外の IP のことがあるため）
+            if (CountryNames.IsCode(d.IpCountryCode) && (d.IpCountryCode == "CN") == (d.IpCountry == "cn")) return CountryNames.Name(d.IpCountryCode);
+            if (string.IsNullOrEmpty(r) && d.IpCountry == "cn") return L.T("中国");
+            if (r == "other" || (string.IsNullOrEmpty(r) && d.IpCountry == "other")) return L.T("中国以外");
+            if (r == "none") return L.T("全部中継");
+            return null;
+        }
+
+        public static bool IsValid(Device d) =>
+            d != null && Guid.TryParse(d.Id, out var a) && a.ToString() == d.Id && Guid.TryParse(d.Video, out var b) && b.ToString() == d.Video &&
+            d.Key != null && System.Text.RegularExpressions.Regex.IsMatch(d.Key, "^[0-9a-f]{16}$") && (d.Kind == "win" || d.Kind == "android");
+        public string Email(string friend) => "d:" + Id + ":" + friend;
+        public string VideoEmail(string friend) => Friend.VideoPrefix + Id + ":" + friend;
     }
 
     public class Server
@@ -106,6 +159,12 @@ namespace Riftgate
         public Server Current { get; set; }
         public List<Server> Retiring { get; set; } = new List<Server>(); // 削除待ちの古いサーバー
         public List<Friend> Friends { get; set; } = new List<Friend>();
+        public List<string> RemovedDevices { get; set; } = new List<string>();   // この PC で外したデバイスの ID（サーバーが消したと確かめるまで送り続ける）
+        public const int DefaultMaxDevices = 2;
+        public static int MaxDevicesOf(Friend f) => f.MaxDevices ?? DefaultMaxDevices;
+        // 招待の鍵（リンクの ID）では、お知らせ係（登録・使用量・更新）にしか届かない友達
+        public static bool InviteBlocked(Friend f) => MaxDevicesOf(f) > 0 && (f.StrictInvite || DevicesOf(f).Any());
+        public static IEnumerable<Device> DevicesOf(Friend f) => (f.Devices ?? new List<Device>()).Where(Device.IsValid);
         // 「家から出す」のときに家から出すサイトとアプリ（null なら最初の決まり：YouTube と VRChat・yt-dlp）
         public List<string> HomeSites { get; set; }
         public List<string> HomeApps { get; set; }
@@ -116,7 +175,25 @@ namespace Riftgate
         public IReadOnlyList<string> HomeAppList => HomeApps != null && HomeApps.Count > 0 && HomeApps.All(ValidApp) ? (IReadOnlyList<string>)HomeApps : DefaultHomeApps;
         // サイトは名前だけ（例：abema.tv）。アプリは exe の名前だけ（例：VRChat.exe）。形を厳しく決める（Xray の設定にそのまま入るため）
         public static bool ValidSite(string s) => s != null && s.Length <= 253 &&
-            System.Text.RegularExpressions.Regex.IsMatch(s, @"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$");
+            System.Text.RegularExpressions.Regex.IsMatch(s, @"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$") && !SharedSuffix(s);
+
+        // だれでも下の名前（xxx.github.io など）を作れるドメインは、家から出すサイトにしない
+        // （友達が自分のサーバーを指す名前を作り、家の回線を何にでも使えてしまうため）
+        static readonly string[] SharedSuffixes =
+        {
+            "github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app", "web.app", "firebaseapp.com", "appspot.com",
+            "herokuapp.com", "onrender.com", "fly.dev", "glitch.me", "repl.co", "replit.dev", "azurewebsites.net", "cloudfront.net",
+            "amazonaws.com", "blogspot.com", "wordpress.com", "ngrok.io", "ngrok-free.app", "ngrok.app", "trycloudflare.com",
+            "duckdns.org", "no-ip.org", "ddns.net", "dynu.net", "nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me",
+            "googleusercontent.com", "storage.googleapis.com", "s3.amazonaws.com", "r2.dev", "surge.sh", "deno.dev",
+        };
+        static bool SharedSuffix(string s)
+        {
+            foreach (var x in SharedSuffixes) if (s == x || s.EndsWith("." + x)) return true;
+            // co.jp・com.cn のような、国の下の共有の区切り（だれでもその下を登録できる）だけのもの
+            var p = s.Split('.');
+            return p.Length == 2 && Array.IndexOf(new[] { "co", "com", "net", "org", "ac", "go", "or", "ne", "gov", "edu", "gr", "ed", "lg" }, p[0]) >= 0;
+        }
         public static bool ValidApp(string s) => s != null && s.Length <= 64 &&
             System.Text.RegularExpressions.Regex.IsMatch(s, @"^[A-Za-z0-9][A-Za-z0-9 _.()+-]{0,59}\.exe$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         public int PlanBandwidthGb { get; set; } = 1024;                      // VPS のプランの月の通信量
@@ -126,6 +203,21 @@ namespace Riftgate
         public string Lang { get; set; }           // 画面の言語（ja / zh / en / ko）。null なら Windows の言語に合わせる
         public string ThemeMode { get; set; }      // 画面の明るさ（light / dark）。null なら Windows の設定に合わせる
         public int? DefaultCapGb { get; set; }     // 手で上限を決めていない友達の、1 人あたりの容量（GB）。null なら枠を人数で割る
+        // 友達がいる国（null = 自動、"none" = 全部中継、"JP" などの国のコード = その国のサイトは中継を通さない）。友達のアプリはサーバーから受け取る。
+        // 銀行・役所・買い物などのサイトが、いつもの国の IP から見えるようにするため。中国はさらに QQ・WeChat・支払いのアプリなども直接。
+        // 自動：友達のアプリが、サーバーが送り元の IP で決めた国と、デバイスの設定（時間帯・地域・SIM）と、Google に直接つながるかで決める。
+        // 前の版の "cn"（中国）・"other"（中国以外 = 全部中継）も読む
+        public string FriendRegion { get; set; }
+        public static string NormRegion(string r) => r == "cn" ? "CN" : r == "other" ? "none" : r;
+        public static bool ValidRegion(string r) { r = NormRegion(r); return r == "auto" || r == "none" || CountryNames.IsCode(r); }
+        public string RegionCode => ValidRegion(FriendRegion) ? NormRegion(FriendRegion) : "auto";
+        public string RegionOf(Friend f) => ValidRegion(f.Region) ? NormRegion(f.Region) : RegionCode;   // 人ごとの設定が無ければ全体の設定
+        // 前の版の友達のアプリ用（auto / cn / other。国を決めた友達は、前の版では全部中継）
+        public static string LegacyRegion(string place) => place == "auto" ? "auto" : place == "CN" ? "cn" : "other";
+        // true：友達が自分のアプリから「家から出す」を頼めない（全体の設定。人ごとの設定があればそちら）。
+        // ホストがこの PC で選ぶ「家から出す」は、許可していない友達にも使える
+        public bool HomeForbidden { get; set; }
+        public bool HomeAllowedFor(Friend f) => f.HomeAllowed ?? !HomeForbidden;
         public bool RecoveryPending { get; set; }  // 設定が壊れたので、API キーを入れたら VPS から復元する
         public string FirewallGroupId { get; set; } // Vultr のファイアウォール（22 番は家の IP からだけ）
         public bool PushPending { get; set; }       // VPS への設定の反映に失敗したので、あとでやり直す

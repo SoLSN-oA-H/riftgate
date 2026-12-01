@@ -8,7 +8,9 @@ namespace Riftgate
     // 友達に渡す QR コードとリンク
     class FriendForm : Form
     {
-        public FriendForm(string name, string link)
+        // otherApps：ほかのアプリ（iPhone など）用のリンクも出すか。デバイスの数を制限している友達は、
+        // リンクの ID（招待の鍵）では中継を使えない（Riftgate のアプリがデバイスを登録してつなぐ）ので出さない
+        public FriendForm(string name, string link, bool otherApps)
         {
             Text = L.F("「{0}」に送る", name);
             Font = new Font(L.FontName, 10f);
@@ -22,23 +24,31 @@ namespace Riftgate
             BackColor = Color.White;
             Theme.Use(this);
 
-            // Windows 用は暗号化リンク（riftgate://…。vless:// もサーバーの IP も見えない）。
-            // スマホのアプリはこの形を読めないので、スマホ用には今までのリンク・QR コードを使う
+            // Riftgate のアプリ（Windows・Android）用は暗号化リンク（riftgate://…。vless:// もサーバーの IP も見えない）。
+            // ほかのスマホのアプリ（iPhone など）はこの形を読めないので、そちらには今までのリンク・QR コードを使う
             var secret = LinkCrypt.Encode(link);
 
             var help = new Label
             {
-                Text = L.T("Windows の友達には、下の暗号化リンクを送ってください（IP が見えません）。\nスマホの友達には、QR コードかスマホ用リンクを送ります（IP が入っています）。"),
+                Text = otherApps
+                    ? L.T("Riftgate のアプリ（Windows・Android）を使う友達には、暗号化リンクか、Riftgate 用 QR コードを送ってください（IP が見えません）。\nほかのアプリ（iPhone など）を使う友達には、IP 入りの QR コードかリンクを送ります。")
+                    : L.T("Riftgate のアプリ（Windows・Android）用の暗号化リンクか QR コードを送ってください（IP が見えません）。\nデバイスの数を制限しているので、ほかのアプリ（iPhone など）では使えません（「デバイス…」で制限なしにすると使えます）。"),
             };
             help.UseCompatibleTextRendering = true;
             help.SetBounds(16, 12, 488, 100);   // 英語・韓国語では折り返すので 4 行分
 
-            // QR コードにはサーバーの IP が入っている。スクリーンショットに写らないよう、押したときだけ出す
-            var pic = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, Visible = false };
-            pic.SetBounds(110, 118, 300, 300);
-            var showQr = new Button { Text = L.T("スマホ用 QR コードを表示（IP が入っています）") };
-            showQr.SetBounds(90, 246, 340, 44);
-            showQr.Click += (s, e) => { pic.Image = MakeQr(link); pic.Visible = true; showQr.Visible = false; };
+            // QR コードは、スクリーンショットに写らないよう、押したときだけ出す。
+            // Riftgate 用は暗号化リンク（IP が見えない）、ほかのアプリ用は IP が入ったリンク
+            var pic = new PictureBox { SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.White, Visible = false };
+            pic.SetBounds(98, 104, 324, 324);   // 1 点 4 ピクセルで、暗号化リンクの QR がちょうど収まる大きさ
+            var showQr = new Button { Text = L.T("Riftgate 用 QR コードを表示（IP なし）") };
+            showQr.SetBounds(90, 214, 340, 44);
+            showQr.Font = new Font(L.FontName, 10f, FontStyle.Bold);
+            var showQrOther = new Button { Text = L.T("ほかのアプリ用 QR コード（IP が入っています）") };
+            showQrOther.SetBounds(90, 266, 340, 36);
+            showQr.Click += (s, e) => { pic.Image = MakeQr(QrLink.Encode(link) ?? secret, 324); pic.Visible = true; showQr.Visible = showQrOther.Visible = false; };
+            if (!otherApps) showQr.Top = 240;   // ボタンが 1 つだけのときは、QR の場所の真ん中に
+            showQrOther.Click += (s, e) => { pic.Image = MakeQr(link, 324); pic.Visible = true; showQr.Visible = showQrOther.Visible = false; };
 
             var txt = new TextBox { Text = secret, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.WhiteSmoke };
             txt.SetBounds(16, 428, 488, 76);
@@ -59,22 +69,25 @@ namespace Riftgate
             copy.SetBounds(16, 558, 488, 34);
             copy.Click += (s, e) => { Clipboard.SetText(secret); Done(copy); };
 
-            var copyPhone = new Button { Text = L.T("スマホ用リンクをコピー（IP が入っています）") };
+            var copyPhone = new Button { Text = L.T("ほかのアプリ用リンクをコピー（IP が入っています）") };
             copyPhone.SetBounds(16, 598, 488, 34);
             copyPhone.Click += (s, e) => { Clipboard.SetText(link); Done(copyPhone); };
 
+            showQrOther.Visible = copyPhone.Visible = otherApps;
             var note = new Label
             {
-                Text = L.T("どのリンクも、持っていれば誰でもつなげます。本人にだけ送ってください。\n暗号化リンクは友達用アプリ（1.2 以降）で使えます。"),
+                Text = L.T("どのリンクも、持っていれば誰でもつなげます。本人にだけ送ってください。\n暗号化リンクと Riftgate 用 QR コードは、Riftgate のアプリ（Windows 1.2 以降・Android）で使えます。"),
                 ForeColor = Color.Firebrick,
                 Font = new Font(L.FontName, 9f),
             };
             note.UseCompatibleTextRendering = true;
-            note.SetBounds(16, 640, 488, 70);
+            int gap = otherApps ? 0 : 42;   // ほかのアプリ用のボタンを出さないときは詰める
+            note.SetBounds(16, 640 - gap, 488, 70);
 
             var close = new Button { Text = L.T("閉じる"), DialogResult = DialogResult.OK };
-            close.SetBounds(414, 718, 90, 32);
-            Controls.AddRange(new Control[] { help, showQr, pic, txt, copyCn, cboGuide, copy, copyPhone, note, close });
+            close.SetBounds(414, 718 - gap, 90, 32);
+            ClientSize = new Size(520, 762 - gap);
+            Controls.AddRange(new Control[] { help, showQr, showQrOther, pic, txt, copyCn, cboGuide, copy, copyPhone, note, close });
             AcceptButton = close;
             Shown += (s, e) => { close.Focus(); txt.SelectionLength = 0; };
             CancelButton = close;
@@ -125,13 +138,32 @@ namespace Riftgate
             t.Start();
         }
 
-        static Image MakeQr(string text)
+        // QR コードを、size ピクセル四方に収まる一番大きい大きさで作る（引き伸ばさないので、ふちがぼやけない）。
+        // 誤り訂正は M（約 15% 欠けても読める）。WeChat・QQ で画像として送ると圧縮でにじむことがあるため。
+        // Riftgate 用は中身が短い（RG1）ので、M でも点は粗い
+        // まわりの白い余白は 2 点分（決まりは 4 点分だが、画面のまわりも白いので読める。そのぶん点を大きくできる）
+        static Image MakeQr(string text, int size)
         {
             using (var gen = new QRCodeGenerator())
             using (var data = gen.CreateQrCode(text, QRCodeGenerator.ECCLevel.M))
             using (var qr = new QRCode(data))
-                return qr.GetGraphic(8, Color.Black, Color.White, true);
+            {
+                int n = data.ModuleMatrix.Count - 8;   // QRCoder の行列には、4 点分の余白が入っている
+                int ppm = Math.Max(2, size / (n + 4));
+                using (var code = qr.GetGraphic(ppm, Color.Black, Color.White, false))
+                {
+                    int side = (n + 4) * ppm;
+                    var bmp = new Bitmap(side, side);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.White);
+                        g.DrawImageUnscaled(code, 2 * ppm, 2 * ppm);
+                    }
+                    return bmp;
+                }
+            }
         }
+
 
         // QQ や WeChat で送る文章なので、目的が分かる言葉（サイト名・アプリ名・中継など）は書かない。
         // 使い方の細かいことは、友達用アプリの画面に出る

@@ -66,7 +66,7 @@ namespace Riftgate
                 var badApp = app.FirstOrDefault(x => !Settings.ValidApp(x));
                 string err = null;
                 if (site.Count == 0 || app.Count == 0) err = L.T("サイトとアプリを、それぞれ 1 つ以上入れてください。");
-                else if (badSite != null) err = L.F("サイトの形が正しくありません：{0}", badSite);
+                else if (badSite != null) err = L.F("このサイトは使えません（形が正しくないか、だれでも下の名前を作れるドメインです）：{0}", badSite);
                 else if (badApp != null) err = L.F("アプリの形が正しくありません（〜.exe）：{0}", badApp);
                 else if (site.Count > Settings.MaxHomeSites || app.Count > Settings.MaxHomeApps) err = L.F("サイトは {0} 個まで、アプリは {1} 個までです。", Settings.MaxHomeSites, Settings.MaxHomeApps);
                 if (err != null) { MessageBox.Show(this, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); e.Cancel = true; return; }

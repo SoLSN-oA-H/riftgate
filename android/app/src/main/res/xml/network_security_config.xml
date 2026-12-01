@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 暗号化しない http は、サーバーのお知らせ係（info.riftgate）にだけ許す。
+     この名前は中継の中（Xray の VLESS + REALITY の暗号化の中）でだけ届くので、外からは見えない -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">info.riftgate</domain>
+        <!-- 接続の確かめ（中身の無い 204 の返事を読むだけ）。このスマホの中の入口から中継を通して送る -->
+        <domain includeSubdomains="false">www.youtube.com</domain>
+        <domain includeSubdomains="false">www.google.com</domain>
+    </domain-config>
+</network-security-config>
