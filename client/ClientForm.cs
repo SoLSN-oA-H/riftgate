@@ -19,6 +19,16 @@ namespace RiftgateClient
         string state = "off"; // off / connecting / on / ng
         string notice;        // 前回の異常終了のお知らせ（未接続の行に出す。つないだら消す）
         int latency = -1;
+        // 今の速さ（つないでいて画面が出ている間、2 秒ごとに Xray の通信量を読んで差から出す）と、1 分ごとの遅延の測り直し
+        readonly Label lblLive = new Label();
+        readonly Timer liveTimer = new Timer { Interval = 2000 };
+        long[] liveLast;            // 前に読んだ通信量 {上り, 下り}
+        DateTime liveLastAt;
+        double rateUp = -1, rateDown = -1;   // バイト／秒（-1 = まだ）
+        bool liveBusy, latencyBusy;
+        int liveTicks;
+        int liveGen;   // つなぐ・切るたびに増やす（前のつながりで読んだ値を使わない）
+        string updFontKey;   // 「アップデート」の字の形（変わったときだけフォントを作り直す）
 
         readonly Label lblStatus = new Label(), lblDetail = new Label(), lblLinkHelp = new Label(), lblNode = new Label();
         readonly TextBox txtLink = new TextBox();
@@ -72,7 +82,7 @@ namespace RiftgateClient
             AutoScaleDimensions = new SizeF(96f, 96f);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            ClientSize = new Size(440, 464);
+            ClientSize = new Size(440, 488);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             Theme.SetMode(S.ThemeMode);
@@ -113,9 +123,11 @@ namespace RiftgateClient
             lblNode.ForeColor = Color.DimGray;
             lblUsage.SetBounds(20, 132, 400, 24);
             lblUsage.ForeColor = Color.DimGray;
-            lnkChange.SetBounds(20, 156, 125, 24);
+            lblLive.SetBounds(20, 156, 400, 24);
+            lblLive.ForeColor = Color.DimGray;
+            lnkChange.SetBounds(20, 180, 125, 24);
             // デバイスを管理（このリンクを使っているデバイスの一覧・登録を外す）
-            lnkDevices.SetBounds(150, 156, 148, 24);
+            lnkDevices.SetBounds(150, 180, 148, 24);
             lnkDevices.LinkClicked += (o, e) => ManageDevices();
             lnkChange.LinkClicked += (o, e) =>
             {
@@ -126,11 +138,11 @@ namespace RiftgateClient
             };
 
             // 速度テスト（つないでいるときだけ）
-            btnSpeed.SetBounds(20, 188, 120, 34);
+            btnSpeed.SetBounds(20, 212, 120, 34);
             btnSpeed.Click += (o, e) => SpeedTest();
-            lblSpeed.SetBounds(150, 184, 270, 44);
+            lblSpeed.SetBounds(150, 208, 270, 44);
             lblSpeed.UseCompatibleTextRendering = true;
-            lnkCopy.SetBounds(300, 156, 120, 24);
+            lnkCopy.SetBounds(300, 180, 120, 24);
             lnkCopy.TextAlign = ContentAlignment.TopRight;
             lnkCopy.LinkClicked += (o, e) =>
             {
@@ -139,7 +151,7 @@ namespace RiftgateClient
                 lnkCopy.Text = L.T("コピーしました");
             };
 
-            btnConnect.SetBounds(20, 238, 400, 56);
+            btnConnect.SetBounds(20, 262, 400, 56);
             btnConnect.Click += (o, e) =>
             {
                 if (connected) { Disconnect(); state = "off"; RefreshUi(); }
@@ -147,7 +159,7 @@ namespace RiftgateClient
                 else Connect();
             };
 
-            lnkExit.SetBounds(20, 306, 400, 24);
+            lnkExit.SetBounds(20, 330, 400, 24);
             lnkExit.LinkClicked += (o, e) => ExitMenu().Show(lnkExit, new Point(0, lnkExit.Height));
             exitTimer.Tick += (o, e) =>
             {
@@ -163,7 +175,7 @@ namespace RiftgateClient
                 if (exitTicks % 30 == 0) RefreshUi();   // 残り時間の表示を進める
             };
 
-            chkGame.SetBounds(20, 332, 400, 28);
+            chkGame.SetBounds(20, 356, 400, 28);
             chkGame.Checked = S.GameDirect;
             chkGame.CheckedChanged += (o, e) =>
             {
@@ -173,7 +185,7 @@ namespace RiftgateClient
                 if (connected && !tunActive && SysProxy.IsOurs(S.Port)) SysProxy.Enable(S.Port, GameDirectOn);
             };
 
-            chkTun.SetBounds(20, 360, 400, 28);
+            chkTun.SetBounds(20, 384, 400, 28);
             chkTun.Checked = S.Tun;
             chkTun.CheckedChanged += (o, e) =>
             {
@@ -191,7 +203,7 @@ namespace RiftgateClient
                 }
             };
 
-            chkAuto.SetBounds(20, 388, 400, 28);
+            chkAuto.SetBounds(20, 412, 400, 28);
             chkAuto.Checked = S.AutoConnect;
             chkAuto.CheckedChanged += (o, e) =>
             {
@@ -200,7 +212,7 @@ namespace RiftgateClient
                 if (err != null) MessageBox.Show(this, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             };
 
-            cboLang.SetBounds(20, 427, 104, 26);
+            cboLang.SetBounds(20, 451, 104, 26);
             cboLang.DropDownStyle = ComboBoxStyle.DropDownList;
             cboLang.Items.AddRange(L.LangNames);
             cboLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Langs, L.Lang));
@@ -213,13 +225,13 @@ namespace RiftgateClient
             };
             // 画面の明るさ（左クリック：明るい ↔ 暗い、右クリック：Windows に合わせる）
             var btnTheme = Theme.ToggleButton(L.T, m => { lock (S) { S.ThemeMode = m; S.Save(); } });
-            btnTheme.SetBounds(130, 427, 28, 26);
+            btnTheme.SetBounds(130, 451, 28, 26);
             btnTheme.Font = new Font("Segoe UI Symbol", 10f);
             Controls.Add(btnTheme);
-            lnkUpdate.SetBounds(160, 430, 216, 24);   // 「アップデート（新しい版あり）」の太字が収まる幅
+            lnkUpdate.SetBounds(160, 454, 216, 24);   // 「アップデート（新しい版あり）」の太字が収まる幅
             lnkUpdate.TextAlign = ContentAlignment.TopCenter;
             lnkUpdate.LinkClicked += (o, e) => CheckUpdate();
-            lnkLog.SetBounds(376, 430, 44, 24);
+            lnkLog.SetBounds(376, 454, 44, 24);
             lnkLog.TextAlign = ContentAlignment.TopRight;
             // ログはメモ帳（Windows のもの）で開く。関連付けに任せない（管理者のときに、ほかのアプリを管理者で開かないように）
             lnkLog.LinkClicked += (o, e) =>
@@ -244,11 +256,13 @@ namespace RiftgateClient
                 catch { }
             };
 
-            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lnkChange, lnkDevices, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
+            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lblLive, lnkChange, lnkDevices, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
 
             // つないでいる間は 1 分ごとに使用量（とサーバーの引っ越し先）を読み、1 時間ごとに新しい版を確かめる
             infoTimer.Tick += (o, e) => { if (connected && !busy) RefreshInfo(++infoTicks % 60 == 0); };
             infoTimer.Start();
+            liveTimer.Tick += (o, e) => LiveTick();
+            liveTimer.Start();
             // 国の判定を知らせたあと（つないだ直後）：サーバーはすぐ送り元の IP で国を決めるので、4 秒後と 12 秒後に読み直して確かめる
             quick.Tick += (o, e) =>
             {
@@ -330,9 +344,16 @@ namespace RiftgateClient
             lnkUpdate.Visible = hasLink;
             lnkUpdate.Enabled = hasLink && !busy && !testing && !updating && state != "checking" && state != "updating";
             lnkUpdate.Text = updating ? L.T("確認しています…") : readyUpdate != null ? L.T("アップデート（新しい版あり）") : L.T("アップデート");
-            lnkUpdate.Font = new Font(L.FontName, 10f, readyUpdate != null ? FontStyle.Bold : FontStyle.Regular);
-            if (hasLink) lblNode.Text = L.T("中継先：") + (string.IsNullOrEmpty(link.Name) ? Log.Mask(link.Host) : link.Name) +
-                                        (state == "on" && latency > 0 ? "　　" + L.T("速さ：") + latency + " ms" : "");
+            // 字の形が変わるときだけ作り直す（RefreshUi は 2 秒ごとに呼ばれるので、毎回作るとフォントがたまる）
+            var updStyle = readyUpdate != null ? FontStyle.Bold : FontStyle.Regular;
+            string updKey = L.FontName + "|" + updStyle;
+            if (updKey != updFontKey) { updFontKey = updKey; lnkUpdate.Font = new Font(L.FontName, 10f, updStyle); }
+            if (hasLink) lblNode.Text = L.T("中継先：") + (string.IsNullOrEmpty(link.Name) ? Log.Mask(link.Host) : link.Name);
+            // つないでいる間：遅延と今の速さ（↓ 下り・↑ 上り）
+            lblLive.Visible = hasLink && state == "on";
+            if (lblLive.Visible)
+                lblLive.Text = (latency > 0 ? L.T("遅延：") + latency + " ms　　" : "") +
+                               L.T("今の速さ：") + (rateDown >= 0 ? "↓ " + Rate(rateDown) + "　↑ " + Rate(rateUp) : "－");
 
             switch (state)
             {
@@ -364,6 +385,63 @@ namespace RiftgateClient
             btnConnect.FlatStyle = FlatStyle.Flat;
             btnConnect.FlatAppearance.BorderColor = Theme.Dark ? Color.FromArgb(90, 90, 90) : Color.Silver;
             if (!btnConnect.Enabled) { btnConnect.BackColor = Theme.DisabledBack; btnConnect.ForeColor = Theme.DisabledFore; }
+        }
+
+        // バイト／秒 → 「1.2 Mbps」「80 kbps」
+        static string Rate(double bytesPerSec)
+        {
+            double bits = Math.Max(0, bytesPerSec) * 8;
+            return bits >= 999.5e3 ? (bits / 1e6).ToString("0.0") + " Mbps" : (bits / 1e3).ToString("0") + " kbps";
+        }
+
+        void ResetLive() { liveLast = null; rateUp = rateDown = -1; liveTicks = 0; liveGen++; }
+
+        // 2 秒ごと：Xray の通信量を読んで今の速さを出す。30 回に 1 回（1 分ごと）遅延も測り直す。
+        // 画面が出ていないときは読まない（右下にしまっている間は何もしない）
+        void LiveTick()
+        {
+            if (!Visible || WindowState == FormWindowState.Minimized) { liveLast = null; rateUp = rateDown = -1; return; }
+            if (!connected || busy || exiting) return;
+            int gen = liveGen;
+            // 遅延（1 分ごと）：時間がかかることがある（最長 20 秒）ので、速さとは別に測る
+            if (++liveTicks % 30 == 0 && !testing && !latencyBusy)
+            {
+                latencyBusy = true;
+                int port = S.Port;
+                Task.Run(() =>
+                {
+                    int ms = -1;
+                    try { ms = Net.Latency(port); } catch { }
+                    try { BeginInvoke((Action)(() => { latencyBusy = false; if (connected && gen == liveGen && ms > 0) { latency = ms; RefreshUi(); } })); }
+                    catch { latencyBusy = false; }
+                });
+            }
+            if (liveBusy) return;
+            liveBusy = true;
+            Task.Run(() =>
+            {
+                long[] t = null;
+                try { t = xray.Traffic(); } catch { }
+                var at = DateTime.UtcNow;
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        liveBusy = false;
+                        if (!connected || gen != liveGen || t == null) return;
+                        double sec = liveLast != null ? (at - liveLastAt).TotalSeconds : 0;
+                        // 前の値より小さい（Xray が起動し直した・数が戻された）ときや、間が空きすぎたときは、次から数え直す
+                        if (liveLast != null && sec > 0.5 && sec < 30 && t[0] >= liveLast[0] && t[1] >= liveLast[1])
+                        {
+                            rateUp = (t[0] - liveLast[0]) / sec;
+                            rateDown = (t[1] - liveLast[1]) / sec;
+                        }
+                        liveLast = t; liveLastAt = at;
+                        RefreshUi();
+                    }));
+                }
+                catch { liveBusy = false; }
+            });
         }
 
         void SetStatus(string title, Color c, string detail)
@@ -431,6 +509,7 @@ namespace RiftgateClient
                         if (ip == null) throw new Exception("cannot resolve server");
                         link = link.WithHost(ip.ToString());
                     }
+                    xray.ApiPort = Net.AnyFreePort();   // 今の速さを読む窓口（この PC の中だけ）
                     if (tun)
                     {
                         // 漏れ止めは「DNS のポート（53・853）を止める」段階から始める（一番強い段階の「Windows の DNS クライアント」は
@@ -440,7 +519,7 @@ namespace RiftgateClient
                         for (int level = start; level < Xray.LeakLevels.Length; level++)
                         {
                             if (level > start) System.Threading.Thread.Sleep(3000);   // 前の仮想ネットワークカードが消えるのを待つ
-                            xray.Start(Xray.TunConfig(link, port, level, S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps));
+                            xray.Start(Xray.TunConfig(link, port, level, S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps, xray.ApiPort));
                             bool ready = Net.WaitTunReady(() => xray.Running, 15000);  // 通信が TUN を通る状態になるまで待つ
                             // 漏れ止め（WFP）の失敗は、TUN が通ったあと少し遅れて出て Xray が止まることがある。止まったら次の段階で試す
                             if (ready) { System.Threading.Thread.Sleep(1500); ready = xray.Running; }
@@ -450,13 +529,15 @@ namespace RiftgateClient
                                 if (S.TunLeakLevel != level) { S.TunLeakLevel = level; S.Save(); }
                                 break;
                             }
-                            if (xray.Running && !(err.Contains("autoSystemWfpBlockLeak") || err.Contains("Fwpm"))) break;
+                            // 漏れ止め（WFP）と関係の無い理由で止まった（例：ポートをほかのプログラムに取られた）ときは、漏れ止めを弱めない
+                            bool wfp = err.Contains("autoSystemWfpBlockLeak") || err.Contains("Fwpm");
+                            if (!wfp && (xray.Running || err.Length > 0)) break;
                             Log.Write("tun: leak protection level " + level + " failed, retrying with level " + (level + 1));
                         }
                     }
                     else
                     {
-                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps));
+                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps, xray.ApiPort));
                         System.Threading.Thread.Sleep(800);
                     }
                     // 自分の xray が動いていて、そのポートを使っていることを確かめてから試す
@@ -506,6 +587,7 @@ namespace RiftgateClient
                         regionReported = false;
                         UpdateGameBox();
                         latency = ms;
+                        ResetLive();
                         state = "on";
                         notice = null;
                         Log.Write("connected " + ms + " ms" + (tun ? " (tun)" : ""));
@@ -1119,6 +1201,7 @@ namespace RiftgateClient
             xray.Stop();
             connected = false;
             tunActive = false;
+            ResetLive();
             Log.Write("disconnected");
         }
 

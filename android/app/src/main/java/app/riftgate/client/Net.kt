@@ -42,6 +42,15 @@ object Net {
         }
     }
 
+    // つないでいる間に、ときどき測り直す「遅延」（新しい接続で 1 回。YouTube がだめなら Google）。だめなら -1
+    fun latency(port: Int): Int {
+        for (url in listOf("http://www.youtube.com/generate_204", "http://www.google.com/generate_204")) {
+            val ms = get204(port, url)
+            if (ms > 0) return ms
+        }
+        return -1
+    }
+
     // 中継を通ってネットに出られるか。出られれば往復の時間（ミリ秒）、だめなら -1。
     // 最初の 1 回は準備（つなぎ始め）を含むので、2 回目を測る。YouTube がだめなら Google でも試す
     fun test(port: Int): Int {

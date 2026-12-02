@@ -502,7 +502,8 @@ namespace RiftgateClient
             ["暗い画面"] = "深色",
             ["リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"] = "链接不正确（请粘贴以 riftgate:// 或 vless:// 开头的链接）。",
             ["中継先："] = "连接：",
-            ["速さ："] = "延迟：",
+            ["遅延："] = "延迟：",
+            ["今の速さ："] = "当前速度：",
             ["右下のアイコンで動き続けています。終了するときはアイコンを右クリック →「終了」。"] = "程序在右下角继续运行。要退出请右键点击图标 →「退出」。",
             ["切断して終了しますか？"] = "断开连接并退出吗？",
             ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "上次没有正常退出，已把网络设置恢复原样。",
@@ -626,7 +627,8 @@ namespace RiftgateClient
             ["暗い画面"] = "Dark",
             ["リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"] = "The link is not valid (paste a link starting with riftgate:// or vless://).",
             ["中継先："] = "Server: ",
-            ["速さ："] = "Latency: ",
+            ["遅延："] = "Latency: ",
+            ["今の速さ："] = "Speed now: ",
             ["右下のアイコンで動き続けています。終了するときはアイコンを右クリック →「終了」。"] = "Still running in the tray. To quit, right-click the icon → \"Exit\".",
             ["切断して終了しますか？"] = "Disconnect and exit?",
             ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "The app didn't close properly last time, so the network settings were restored.",
@@ -750,7 +752,8 @@ namespace RiftgateClient
             ["暗い画面"] = "어두운 화면",
             ["リンクが正しくありません（riftgate:// または vless:// で始まるリンクを貼ってください）。"] = "링크가 올바르지 않습니다(riftgate:// 또는 vless://로 시작하는 링크를 붙여 넣으세요).",
             ["中継先："] = "연결: ",
-            ["速さ："] = "지연: ",
+            ["遅延："] = "지연: ",
+            ["今の速さ："] = "현재 속도: ",
             ["右下のアイコンで動き続けています。終了するときはアイコンを右クリック →「終了」。"] = "오른쪽 아래 아이콘으로 계속 동작합니다. 끝내려면 아이콘을 오른쪽 클릭 → \"종료\".",
             ["切断して終了しますか？"] = "연결을 끊고 종료할까요?",
             ["前回、正しく終了しなかったので、Windows のプロキシ設定を元に戻しました。"] = "지난번에 정상적으로 종료되지 않아 네트워크 설정을 원래대로 되돌렸습니다.",
@@ -1103,13 +1106,24 @@ namespace RiftgateClient
 
         // ふつうのモード：Windows のプロキシ設定に従うアプリ（ブラウザなど）だけ
         // place：友達がいる国（Place.Decide で決める。その国のサイトは直接。中国はさらに QQ・WeChat も）。countryIps：その国の IP の範囲（中国・ロシア・イラン以外）
-        public static string Config(VlessLink l, int httpPort, int socksPort, string videoUuid = null, IList<string> apps = null, IList<string> sites = null, string place = "CN", IList<string> countryIps = null)
+        // 今の速さを出すための数え方：Xray が出口ごとに通信量を数え、この PC の中（127.0.0.1）だけで聞ける窓口で教える。
+        // 窓口は数を読む機能（StatsService）だけ（設定を変える機能は開かない）。apiPort が 0 なら付けない
+        static Dictionary<string, object> WithStats(Dictionary<string, object> cfg, int apiPort)
+        {
+            if (apiPort <= 0) return cfg;
+            cfg["stats"] = D();
+            cfg["api"] = D("tag", "api", "listen", "127.0.0.1:" + apiPort, "services", new[] { "StatsService" });
+            cfg["policy"] = D("system", D("statsOutboundUplink", true, "statsOutboundDownlink", true));
+            return cfg;
+        }
+
+        public static string Config(VlessLink l, int httpPort, int socksPort, string videoUuid = null, IList<string> apps = null, IList<string> sites = null, string place = "CN", IList<string> countryIps = null, int apiPort = 0)
         {
             var outbounds = new List<object> { Proxy(l), D("tag", "direct", "protocol", "freedom"), D("tag", "block", "protocol", "blackhole") };
             outbounds.AddRange(VideoOutbound(l, videoUuid));
             var rules = VideoRule(videoUuid, apps, sites);
             rules.AddRange(PlaceDirect(place, countryIps));
-            return Json.Write(D(
+            return Json.Write(WithStats(D(
                 "log", D("loglevel", "error", "access", "none"),
                 "inbounds", new[]
                 {
@@ -1119,7 +1133,7 @@ namespace RiftgateClient
                 },
                 "outbounds", outbounds,
                 // サイト名をこの PC で名前解決しない（AsIs）：見ようとしているサイト名が、地元の DNS に漏れないように
-                "routing", D("domainStrategy", "AsIs", "rules", rules)));
+                "routing", D("domainStrategy", "AsIs", "rules", rules)), apiPort));
         }
 
         // 全局モード：仮想ネットワークカード（TUN）を作り、PC の全部の通信（UDP も）を中継に通す。管理者権限が必要。
@@ -1134,7 +1148,7 @@ namespace RiftgateClient
         // 弱めても漏れにくいよう、サイト名は中継の先で引き直す（routeOnly にしない。地元の DNS の嘘の答えに引っぱられない）
         public static readonly string[][] LeakLevels = { new[] { "dns", "misconfigtun" }, new[] { "53", "853", "misconfigtun" }, null };
 
-        public static string TunConfig(VlessLink l, int httpPort, int leakLevel = 0, string videoUuid = null, IList<string> apps = null, IList<string> sites = null, string place = "CN", IList<string> countryIps = null)
+        public static string TunConfig(VlessLink l, int httpPort, int leakLevel = 0, string videoUuid = null, IList<string> apps = null, IList<string> sites = null, string place = "CN", IList<string> countryIps = null, int apiPort = 0)
         {
             bool china = place == "CN";
             bool hostIsIp = IPAddress.TryParse(l.Host, out _);
@@ -1160,7 +1174,7 @@ namespace RiftgateClient
                                 "autoOutboundsInterface", "auto");
             var leak = LeakLevels[Math.Max(0, Math.Min(LeakLevels.Length - 1, leakLevel))];
             if (leak != null) tunSettings["autoSystemWfpBlockLeak"] = leak;
-            return Json.Write(D(
+            return Json.Write(WithStats(D(
                 "log", D("loglevel", "error", "access", "none"),
                 // 中国以外では、中国の DNS（223.5.5.5）は使わない
                 "dns", D("tag", "dns-internal", "queryStrategy", "UseIPv4", "servers", china
@@ -1174,7 +1188,7 @@ namespace RiftgateClient
                 },
                 // 直接つなぐときの名前解決は Xray の DNS（中国のサイトは 223.5.5.5）で行う
                 "outbounds", outbounds,
-                "routing", D("domainStrategy", "AsIs", "rules", rules)));
+                "routing", D("domainStrategy", "AsIs", "rules", rules)), apiPort));
         }
     }
 
@@ -1503,17 +1517,7 @@ namespace RiftgateClient
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
-            // 環境変数は、決まったものだけを渡す（XRAY_LOCATION_CONFDIR などで、管理者の Xray に別の設定を読ませられないように）
-            var env = psi.EnvironmentVariables;
-            string sysRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            env.Clear();
-            env["SystemRoot"] = sysRoot; env["windir"] = sysRoot;
-            env["SystemDrive"] = Path.GetPathRoot(sysRoot).TrimEnd('\\');
-            env["PATH"] = Environment.SystemDirectory + ";" + sysRoot;
-            string tmpDir = Admin.IsElevated ? Paths.SecureRun : Path.GetTempPath();
-            env["TEMP"] = tmpDir; env["TMP"] = tmpDir;
-            env["XRAY_LOCATION_ASSET"] = Xray.Dir;
-            env["xray.location.asset"] = Xray.Dir;
+            SafeEnv(psi);
             proc = new Process { StartInfo = psi };
             // ログにはエラーだけ（見たサイトなどを残さない。TUN の「外への通信を止めた」行には行き先が入るので残さない）
             DataReceivedEventHandler h = (s, e) =>
@@ -1531,6 +1535,66 @@ namespace RiftgateClient
             // Xray は起動してすぐに設定を読む。読み終わるのを少し待ってから消す
             System.Threading.Thread.Sleep(1000);
             DeleteConfig();
+        }
+
+        // 環境変数は、決まったものだけを渡す（XRAY_LOCATION_CONFDIR などで、管理者の Xray に別の設定を読ませられないように）
+        static void SafeEnv(ProcessStartInfo psi)
+        {
+            var env = psi.EnvironmentVariables;
+            string sysRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            env.Clear();
+            env["SystemRoot"] = sysRoot; env["windir"] = sysRoot;
+            env["SystemDrive"] = Path.GetPathRoot(sysRoot).TrimEnd('\\');
+            env["PATH"] = Environment.SystemDirectory + ";" + sysRoot;
+            string tmpDir = Admin.IsElevated ? Paths.SecureRun : Path.GetTempPath();
+            env["TEMP"] = tmpDir; env["TMP"] = tmpDir;
+            env["XRAY_LOCATION_ASSET"] = Xray.Dir;
+            env["xray.location.asset"] = Xray.Dir;
+        }
+
+        // 今の速さ用の窓口のポート（Xray.Config / TunConfig の apiPort と同じ値。0 = 使わない）
+        public int ApiPort;
+
+        // Xray がこれまでに出口から送った・受け取ったバイト数の合計（{上り, 下り}）。読めなければ null。
+        // 同じ xray.exe の「api statsquery」で読む（数を読むだけ。リセットしない）
+        public long[] Traffic()
+        {
+            int port = ApiPort;
+            if (port <= 0 || !Running) return null;
+            var psi = new ProcessStartInfo(Xray.Exe, "api statsquery --server=127.0.0.1:" + port + " --timeout=2")
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Xray.Dir,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            };
+            SafeEnv(psi);
+            try
+            {
+                using (var p = new Process { StartInfo = psi })
+                {
+                    Native.Start(p);
+                    Native.KillWithUs(p);
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(4000)) { try { p.Kill(); } catch { } return null; }
+                    if (p.ExitCode != 0 || !outTask.Wait(1000)) return null;
+                    string text = outTask.Result;
+                    if (text.Length > 100_000) return null;
+                    var d = Json.Read<Dictionary<string, object>>(text);
+                    if (d == null || !(d.TryGetValue("stat", out var s) && s is System.Collections.ArrayList list)) return null;
+                    long up = 0, down = 0;
+                    foreach (var item in list)
+                    {
+                        if (!(item is Dictionary<string, object> st) || !(st.TryGetValue("name", out var n) && n is string name)) continue;
+                        if (!name.StartsWith("outbound>>>")) continue;
+                        long v = st.TryGetValue("value", out var vo) && vo != null && long.TryParse(vo.ToString(), out var vl) ? vl : 0;
+                        if (name.EndsWith(">>>traffic>>>uplink")) up += v;
+                        else if (name.EndsWith(">>>traffic>>>downlink")) down += v;
+                    }
+                    return new[] { up, down };
+                }
+            }
+            catch { return null; }
         }
 
         public void Stop()
@@ -2090,6 +2154,17 @@ namespace RiftgateClient
                     return second > 0 ? second : first;
                 }
                 catch (Exception ex) { Log.Write("test: " + ex.Message); System.Threading.Thread.Sleep(1500); }
+            }
+            return -1;
+        }
+
+        // つないでいる間に、ときどき測り直す「遅延」（つないだときと同じ測り方：新しい接続で 1 回。YouTube がだめなら Google）。だめなら -1
+        public static int Latency(int port)
+        {
+            foreach (var url in new[] { "https://www.youtube.com/generate_204", "https://www.google.com/generate_204" })
+            {
+                try { int ms = Get204(port, Guid.NewGuid().ToString(), url); if (ms > 0) return ms; }
+                catch { }
             }
             return -1;
         }

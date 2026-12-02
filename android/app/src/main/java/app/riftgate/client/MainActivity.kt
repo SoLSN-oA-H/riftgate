@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.net.TrafficStats
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -47,6 +48,7 @@ class MainActivity : Activity() {
     private lateinit var pick: Button
     private lateinit var node: TextView
     private lateinit var usageLine: TextView
+    private lateinit var liveLine: TextView   // 遅延と今の速さ（つないでいる間）
     private lateinit var change: TextView
     private lateinit var devicesLink: TextView
     private lateinit var connect: Button
@@ -58,6 +60,17 @@ class MainActivity : Activity() {
     private var latency = 0
     private var usage: Usage? = null
     private var lastUsageAt = 0L
+    // 今の速さ：このアプリ（中の Xray）がネットとやりとりした量を 2 秒ごとに読み、差から出す（画面が出ている間だけ）。
+    // 外に出したアプリ（QQ など）以外の通信は全部このアプリの Xray を通るので、Riftgate を通った通信の量になる
+    // （中継を通したものと、いる国のサイトなど Xray が直接つないだものの合計）
+    private var liveLast: LongArray? = null
+    private var liveLastAt = 0L
+    private var rateUp = -1.0
+    private var rateDown = -1.0   // バイト／秒（-1 = まだ）
+    private var liveTicks = 0
+    @Volatile private var measuring = false
+    private var liveGen = 0        // つなぐたびに増やす（前のつながりで測った遅延を、新しいつながりに使わない）
+    private var shown = false      // 画面が前に出ているか
 
     private val dark get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -125,6 +138,9 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    override fun onResume() { super.onResume(); shown = true }
+    override fun onPause() { shown = false; liveLast = null; rateUp = -1.0; rateDown = -1.0; super.onPause() }
+
     override fun onDestroy() {
         ui.removeCallbacks(tick)
         super.onDestroy()
@@ -135,6 +151,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (state == "on" && !RiftVpnService.running) state = "off"
             if (state == "on" && System.currentTimeMillis() - lastUsageAt > 60_000) loadUsage()
+            if (state == "on" && shown) live()
             refresh()
             ui.postDelayed(this, 1000)
         }
@@ -164,6 +181,7 @@ class MainActivity : Activity() {
         }
         node = text(15f, gray)
         usageLine = text(15f, gray).apply { setPadding(0, dp(4), 0, 0) }
+        liveLine = text(15f, gray).apply { setPadding(0, dp(4), 0, 0) }
         change = text(15f, link).apply {
             setPadding(0, dp(8), 0, dp(8))
             setOnClickListener { prefs.link = null; if (state != "off") disconnect(); state = "off"; notice = null; usage = null; refresh() }
@@ -199,7 +217,7 @@ class MainActivity : Activity() {
             addView(scan, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(pick, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        col.addView(node); col.addView(usageLine); col.addView(change); col.addView(devicesLink)
+        col.addView(node); col.addView(usageLine); col.addView(liveLine); col.addView(change); col.addView(devicesLink)
         col.addView(connect, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16); bottomMargin = dp(24) })
         col.addView(langBox, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         col.addView(version, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
@@ -235,7 +253,10 @@ class MainActivity : Activity() {
         change.text = L.t("リンクを変える")
         devicesLink.text = if (managing) L.t("読み込んでいます…") else L.t("デバイスを管理…")
         devicesLink.visibility = if (l != null && state != "connecting") View.VISIBLE else View.GONE
-        if (l != null) node.text = L.t("中継先：") + l.name.ifEmpty { "—" } + if (state == "on" && latency > 0) "　　" + L.t("速さ：") + latency + " ms" else ""
+        if (l != null) node.text = L.t("中継先：") + l.name.ifEmpty { "—" }
+        liveLine.visibility = if (has && state == "on") View.VISIBLE else View.GONE
+        if (has && state == "on") liveLine.text = (if (latency > 0) L.t("遅延：") + latency + " ms　　" else "") +
+            L.t("今の速さ：") + (if (rateDown >= 0) "↓ " + rate(rateDown) + "　↑ " + rate(rateUp) else "－")
         val u = usage
         usageLine.visibility = if (has && u != null) View.VISIBLE else View.GONE
         if (u != null) usageLine.text = L.t("今月の使用量：") + size(u.used) + " / " + size(u.cap) +
@@ -391,7 +412,7 @@ class MainActivity : Activity() {
             } else reRegistered = false
             ui.post {
                 if (state != "connecting") return@post   // 待っている間に切られた
-                if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0 } else { state = "ng"; notice = why }
+                if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0; resetLive() } else { state = "ng"; notice = why }
                 refresh()
             }
         }.start()
@@ -572,8 +593,46 @@ class MainActivity : Activity() {
 
     private fun disconnect() {
         RiftVpnService.stop(this)
-        state = "off"; latency = 0
+        state = "off"; latency = 0; resetLive()
         refresh()
+    }
+
+    private fun resetLive() { liveLast = null; rateUp = -1.0; rateDown = -1.0; liveTicks = 0; liveGen++ }
+
+    // バイト／秒 → 「1.2 Mbps」「80 kbps」
+    private fun rate(bytesPerSec: Double): String {
+        val bits = bytesPerSec.coerceAtLeast(0.0) * 8
+        return if (bits >= 999.5e3) String.format(Locale.US, "%.1f Mbps", bits / 1e6) else String.format(Locale.US, "%.0f kbps", bits / 1e3)
+    }
+
+    // 1 秒ごとに呼ばれる（つないでいて画面が出ているとき）。2 秒ごとに今の速さ、1 分ごとに遅延を測り直す
+    private fun live() {
+        liveTicks++
+        if (liveTicks % 2 == 0) {
+            val uid = android.os.Process.myUid()
+            val rx = TrafficStats.getUidRxBytes(uid)
+            val tx = TrafficStats.getUidTxBytes(uid)
+            val now = System.currentTimeMillis()
+            if (rx >= 0 && tx >= 0) {   // 数えられない端末（UNSUPPORTED = -1）なら出さない
+                val last = liveLast
+                val sec = (now - liveLastAt) / 1000.0
+                if (last != null && sec > 0.5 && sec < 30 && tx >= last[0] && rx >= last[1]) {
+                    rateUp = (tx - last[0]) / sec
+                    rateDown = (rx - last[1]) / sec
+                }
+                liveLast = longArrayOf(tx, rx); liveLastAt = now
+            }
+        }
+        // 1 分ごと。アプリを開き直したばかりで遅延がまだ無いときは、すぐ測る
+        if ((liveTicks % 60 == 0 || (latency <= 0 && liveTicks == 1)) && !measuring) {
+            measuring = true
+            val port = RiftVpnService.httpPort
+            val gen = liveGen
+            Thread {
+                val ms = try { Net.latency(port) } catch (e: Throwable) { -1 }
+                ui.post { measuring = false; if (ms > 0 && state == "on" && gen == liveGen) { latency = ms; refresh() } }
+            }.start()
+        }
     }
 
     // 今のつながりの決まりを決めたときに使った（またはそのあと確かめた）、サーバーの IP の判定

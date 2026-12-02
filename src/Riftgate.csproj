@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <Product>Riftgate</Product>
     <!-- 公開する exe に、作った PC のパス（ユーザー名を含む）が入らないように -->
     <DebugType>none</DebugType>
