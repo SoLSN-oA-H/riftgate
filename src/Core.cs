@@ -141,6 +141,7 @@ namespace Riftgate
         public string RegionName { get; set; }  // 表示用（Tokyo (JP) など）
         public int InfoVersion { get; set; }    // このサーバーに入れた「お知らせ係」（使用量・友達用アプリの配布）の版
         public string ClientSha { get; set; }   // このサーバーに置いた友達用アプリの SHA-256
+        public string AndroidSha { get; set; }  // このサーバーに置いた Android の友達用アプリの SHA-256
     }
 
     public class Settings
@@ -471,6 +472,10 @@ namespace Riftgate
 
         public static string Sign(Settings s, string version, string sha, long size) => SignBytes(s, Message(version, sha, size));
 
+        // Android の友達用アプリ（code は versionCode。Android の側でも、今より大きいものだけを入れる）
+        public static string SignAndroid(Settings s, int code, string name, string sha, long size) =>
+            SignBytes(s, Encoding.UTF8.GetBytes("riftgate-android-update\n" + code + "\n" + name + "\n" + sha + "\n" + size));
+
         // IP を変えたときに古いサーバーに置く「新しいリンク」の署名（友達のアプリは、同じ鍵 rk で確かめてから切り替える）
         public static string SignMove(Settings s, string uuid, string link) =>
             SignBytes(s, Encoding.UTF8.GetBytes("riftgate-move\n" + uuid + "\n" + link));
@@ -522,6 +527,54 @@ namespace Riftgate
 
         public static string Sha { get { Load(); return sha; } }
         public static string Version { get { Load(); return version; } }
+    }
+
+    // この exe に埋め込んだ Android の友達用アプリ（androiduild.ps1 -Release が署名したもの。版は「versionCode versionName」）
+    static class AndroidPackage
+    {
+        static bool loaded;
+        static string sha, name;
+        static int code;
+
+        static Stream Open(string n) => System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(n);
+
+        public static byte[] Bytes()
+        {
+            using (var st = Open("Riftgate.android.apk"))
+            {
+                if (st == null) return null;
+                var b = new byte[st.Length];
+                int read = 0;
+                while (read < b.Length) { int n = st.Read(b, read, b.Length - read); if (n <= 0) return null; read += n; }
+                return b;
+            }
+        }
+
+        static void Load()
+        {
+            if (loaded) return;
+            loaded = true;
+            try
+            {
+                string v;
+                using (var st = Open("Riftgate.android.version"))
+                {
+                    if (st == null) return;
+                    using (var r = new StreamReader(st)) v = r.ReadToEnd().Trim();
+                }
+                var m = System.Text.RegularExpressions.Regex.Match(v, @"^(\d{1,9}) (\d{1,5}(\.\d{1,5}){1,3})$");
+                var b = Bytes();
+                if (!m.Success || b == null) { Log.Write(L.T("友達用アプリの読み込みに失敗: ") + "Android (version.txt: " + v + ")"); return; }
+                code = int.Parse(m.Groups[1].Value);
+                name = m.Groups[2].Value;
+                using (var h = SHA256.Create()) sha = BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant();   // 最後に（sha があれば版もある）
+            }
+            catch (Exception ex) { Log.Write(L.T("友達用アプリの読み込みに失敗: ") + "Android: " + ex.Message); sha = null; }
+        }
+
+        public static string Sha { get { Load(); return sha; } }
+        public static int Code { get { Load(); return code; } }
+        public static string Name { get { Load(); return name; } }
     }
 
     class SettingsBrokenException : Exception

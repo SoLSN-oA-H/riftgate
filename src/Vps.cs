@@ -289,7 +289,7 @@ namespace Riftgate
         // サーバーの中（127.0.0.1）でだけ待ち受け、外からは直接つながらない。友達は中継を通して、
         // info.riftgate という名前で届く（Xray がここへ回す）。使用量は自分の ID（UUID）を知っている人にしか見えない
         public const int DevicesInfoVersion = 12;   // デバイスの登録を受け付けるお知らせ係の版（これより前のサーバーには、招待の鍵の制限を入れない）
-        public const int InfoVersion = 25;   // 25：安全のための見直し（設定が変わる頼みは 1 時間に 6 回まで・再起動の前に通信量を控えに足す・再起動は 5 秒に 1 回まで・知らせは 1 分に 20 回まで・遅い接続を切る・geo.txt を安全に開く・広すぎる範囲を捨てる・Xray の管理用の窓口を守る）。24：国の判定の知らせですぐ動く係（where）を 2 秒に 1 回までにする（連打で重くならないように）。23：友達がいる国を国のコードで（place：auto / none / JP など。その国のサイトは中継を通さない）。国ごとの IP の範囲を配る（/cc/JP）。22：友達のアプリが国の判定を知らせたら、すぐ送り元の IP で国を決める（where。1 分待たない）。21：送り元の IP の国名（ipcc：JP など。表示だけ）。IP の登録機関の公開一覧から geo.py が 7 日ごとに作る。20：デバイスの送り元の IP で中国かを決め（ipc。IP は保存しない）、友達のアプリとホストに渡す。中国の IP の範囲（cn-ip.txt）は PC が置く。19：友達ごとの国（clients[].region）と、友達が自分で家から出すのを許可するか（home_ok。許可していなければ頼みを受けない）。18：友達のアプリが、そのデバイスの国の判定を知らせる（report）。デバイスごとの今月の通信量と速さも数える。17：使用量の返事に、友達がいる国（region：auto / cn / other。中国のときだけ中国のサイトなどを直接つなぐ）。16：使用量の返事に、このリンクのデバイスの一覧（友達のアプリの「デバイスを管理」）。15：台数がいっぱいのとき、新しいデバイスから、1 日使っていないデバイスを外せる（kick）。14：友達が自分のデバイスの登録を外せる（deactivate）。13：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える（strict）。12：デバイスの登録（1 つのリンクで使えるデバイスの数）。11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
+        public const int InfoVersion = 26;   // 26：Android の友達用アプリの配布（/client/android.json・/client/Riftgate.apk）。25：安全のための見直し（設定が変わる頼みは 1 時間に 6 回まで・再起動の前に通信量を控えに足す・再起動は 5 秒に 1 回まで・知らせは 1 分に 20 回まで・遅い接続を切る・geo.txt を安全に開く・広すぎる範囲を捨てる・Xray の管理用の窓口を守る）。24：国の判定の知らせですぐ動く係（where）を 2 秒に 1 回までにする（連打で重くならないように）。23：友達がいる国を国のコードで（place：auto / none / JP など。その国のサイトは中継を通さない）。国ごとの IP の範囲を配る（/cc/JP）。22：友達のアプリが国の判定を知らせたら、すぐ送り元の IP で国を決める（where。1 分待たない）。21：送り元の IP の国名（ipcc：JP など。表示だけ）。IP の登録機関の公開一覧から geo.py が 7 日ごとに作る。20：デバイスの送り元の IP で中国かを決め（ipc。IP は保存しない）、友達のアプリとホストに渡す。中国の IP の範囲（cn-ip.txt）は PC が置く。19：友達ごとの国（clients[].region）と、友達が自分で家から出すのを許可するか（home_ok。許可していなければ頼みを受けない）。18：友達のアプリが、そのデバイスの国の判定を知らせる（report）。デバイスごとの今月の通信量と速さも数える。17：使用量の返事に、友達がいる国（region：auto / cn / other。中国のときだけ中国のサイトなどを直接つなぐ）。16：使用量の返事に、このリンクのデバイスの一覧（友達のアプリの「デバイスを管理」）。15：台数がいっぱいのとき、新しいデバイスから、1 日使っていないデバイスを外せる（kick）。14：友達が自分のデバイスの登録を外せる（deactivate）。13：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える（strict）。12：デバイスの登録（1 つのリンクで使えるデバイスの数）。11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
         public const string InfoDir = "/var/lib/riftgate-info";
         public const int InfoPort = 10086;
         public const string InfoUser = "riftgate-info";   // お知らせ係だけのユーザー（Xray の設定や鍵は読めない）
@@ -365,7 +365,9 @@ def move(u):
         return {'link': m['link'], 'sig': m['sig']}
     return None
 FILES = {'/client/version.json': ('client/version.json', 'application/json'),
-         '/client/RiftgateClient.exe': ('client/RiftgateClient.exe', 'application/octet-stream')}
+         '/client/RiftgateClient.exe': ('client/RiftgateClient.exe', 'application/octet-stream'),
+         '/client/android.json': ('client/android.json', 'application/json'),
+         '/client/Riftgate.apk': ('client/Riftgate.apk', 'application/octet-stream')}
 class H(BaseHTTPRequestHandler):
     server_version = 'riftgate'
     sys_version = ''
@@ -1917,20 +1919,39 @@ WantedBy=multi-user.target
                 !System.Text.RegularExpressions.Regex.IsMatch(version, @"^\d{1,5}(\.\d{1,5}){1,3}$") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$"))
                 throw new Exception(L.T("友達用アプリの情報の形が正しくありません"));
+            var vjson = "{\"version\":\"" + version + "\",\"sha256\":\"" + sha + "\",\"size\":" + exe.Length + ",\"sig\":\"" + sig + "\"}";
+            PlaceFile(ip, exe, sha, "RiftgateClient.exe", "version", vjson);
+        }
+
+        // Android の友達用アプリをサーバーに置く。Android のアプリも、署名（この PC の鍵）と SHA-256 を確かめてから入れる
+        // （そのうえ Android 自身が、同じ鍵で署名した新しい版でなければ入れない）
+        public static void UploadAndroid(string ip, byte[] apk, string sha, int code, string name, string sig)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(sha, "^[0-9a-f]{64}$") || code <= 0 ||
+                !System.Text.RegularExpressions.Regex.IsMatch(name, @"^\d{1,5}(\.\d{1,5}){1,3}$") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$"))
+                throw new Exception(L.T("友達用アプリの情報の形が正しくありません"));
+            var vjson = "{\"code\":" + code + ",\"name\":\"" + name + "\",\"sha256\":\"" + sha + "\",\"size\":" + apk.Length + ",\"sig\":\"" + sig + "\"}";
+            PlaceFile(ip, apk, sha, "Riftgate.apk", "android", vjson);
+        }
+
+        // 中身（file）を置いてから、版の情報（json.json）を置く（友達のアプリが、古い中身に新しい情報を読まないように）
+        static void PlaceFile(string ip, byte[] data, string sha, string file, string json, string vjson)
+        {
             string C = CloudInit.InfoDir + "/client";
             string G = CloudInit.InfoUser;
-            var vjson = "{\"version\":\"" + version + "\",\"sha256\":\"" + sha + "\",\"size\":" + exe.Length + ",\"sig\":\"" + sig + "\"}";
+            string F = C + "/" + file;
             var cmd = "set -e; umask 027; test -d " + C + "; trap 'rm -f " + C + "/*.new " + C + "/*.tmp' EXIT; " +
-                      "cat > " + C + "/RiftgateClient.exe.new; " +
-                      // Windows から送ると先頭に BOM（EF BB BF）が付く環境がある。exe は MZ で始まるので、付いていたら取る
-                      "if [ \"$(head -c 3 " + C + "/RiftgateClient.exe.new | od -An -tx1 | tr -d ' \\n')\" = efbbbf ]; then tail -c +4 " + C + "/RiftgateClient.exe.new > " + C + "/RiftgateClient.exe.tmp; mv " + C + "/RiftgateClient.exe.tmp " + C + "/RiftgateClient.exe.new; fi; " +
-                      "echo '" + sha + "  " + C + "/RiftgateClient.exe.new' | sha256sum -c - >/dev/null; " +
-                      "chown root:" + G + " " + C + "/RiftgateClient.exe.new; chmod 640 " + C + "/RiftgateClient.exe.new; " +
-                      "mv " + C + "/RiftgateClient.exe.new " + C + "/RiftgateClient.exe; " +
-                      "printf '%s\\n' '" + vjson + "' > " + C + "/version.new; " +
-                      "chown root:" + G + " " + C + "/version.new; chmod 640 " + C + "/version.new; " +
-                      "mv " + C + "/version.new " + C + "/version.json; echo uploaded";
-            var r = RunBytes(SshExe, Common(ip) + Quote((UserOf(ip) ?? "root") != "root" ? SudoWrap(cmd) : cmd), exe, 900);
+                      "cat > " + F + ".new; " +
+                      // Windows から送ると先頭に BOM（EF BB BF）が付く環境がある。exe は MZ・apk は PK で始まるので、付いていたら取る
+                      "if [ \"$(head -c 3 " + F + ".new | od -An -tx1 | tr -d ' \\n')\" = efbbbf ]; then tail -c +4 " + F + ".new > " + F + ".tmp; mv " + F + ".tmp " + F + ".new; fi; " +
+                      "echo '" + sha + "  " + F + ".new' | sha256sum -c - >/dev/null; " +
+                      "chown root:" + G + " " + F + ".new; chmod 640 " + F + ".new; " +
+                      "mv " + F + ".new " + F + "; " +
+                      "printf '%s\\n' '" + vjson + "' > " + C + "/" + json + ".new; " +
+                      "chown root:" + G + " " + C + "/" + json + ".new; chmod 640 " + C + "/" + json + ".new; " +
+                      "mv " + C + "/" + json + ".new " + C + "/" + json + ".json; echo uploaded";
+            var r = RunBytes(SshExe, Common(ip) + Quote((UserOf(ip) ?? "root") != "root" ? SudoWrap(cmd) : cmd), data, 900);
             if (r.Item1 != 0 || !r.Item2.Contains("uploaded")) throw new Exception(L.T("友達用アプリを置けませんでした: ") + r.Item2);
         }
 

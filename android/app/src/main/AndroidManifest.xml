@@ -8,6 +8,8 @@
     <!-- QR コードの読み取りだけに使う（映像は保存しない） -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- アップデート：新しい版（ホストの PC が署名してサーバーに置いたもの）を入れる。入れる前に Android が必ず聞く -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- QQ・WeChat を中継に通さないために、入っているかどうかだけを見る -->
     <queries>
         <package android:name="com.tencent.mobileqq" />
@@ -72,6 +74,11 @@
             android:screenOrientation="unspecified"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <!-- アップデートの結果を Android のインストーラーから受け取る（このアプリの中だけ） -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <!-- スマホ全体の通信を中継に通す（VPN）。つないでいる間は通知を出す -->
         <service

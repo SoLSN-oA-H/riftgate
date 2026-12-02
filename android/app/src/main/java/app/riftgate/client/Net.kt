@@ -17,7 +17,7 @@ data class Usage(val used: Long, val cap: Long, val updated: Date?, val max: Int
                  val region: String? = null)   // ホストが決めた「友達がいる国」（auto / none / 国のコード。古いサーバーの cn / other は CN / none に。無ければ null）
 
 object Net {
-    private fun open(port: Int, url: String, timeoutMs: Int): HttpURLConnection {
+    internal fun open(port: Int, url: String, timeoutMs: Int): HttpURLConnection {
         // このアプリの通信は VPN の外。中継は、Xray のこのスマホの中だけの入口（127.0.0.1）を通して使う
         val c = URL(url).openConnection(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))) as HttpURLConnection
         c.connectTimeout = timeoutMs

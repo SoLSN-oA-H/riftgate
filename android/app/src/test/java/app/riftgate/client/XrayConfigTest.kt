@@ -44,13 +44,13 @@ class XrayConfigTest {
 
     // 中国以外：中国のサイト・テンセントを直接にしない、中国の DNS を使わない。家の中（LAN）だけ直接
     @Test fun tunOutsideChina() {
-        val a = XrayConfig.tun(link, 12345, china = false)
+        val a = XrayConfig.tun(link, 12345, place = "")
         check(a, "tun_other")
         assertTrue(!a.contains("geosite:cn") && !a.contains("geoip:cn") && !a.contains("geosite:tencent"))
         assertTrue(a.contains("geosite:private") && a.contains("geoip:private"))
         val servers = JSONObject(a).getJSONObject("dns").getJSONArray("servers").toString()
         assertTrue(!servers.contains("223.5.5.5"))
-        val b = XrayConfig.tun(link, 12345, china = true)
+        val b = XrayConfig.tun(link, 12345, place = "CN")
         assertTrue(b.contains("geosite:cn") && b.contains("geosite:tencent") && JSONObject(b).getJSONObject("dns").getJSONArray("servers").toString().contains("223.5.5.5"))
     }
 }

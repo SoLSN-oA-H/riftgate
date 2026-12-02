@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var liveLine: TextView   // 遅延と今の速さ（つないでいる間）
     private lateinit var change: TextView
     private lateinit var devicesLink: TextView
+    private lateinit var updateLink: TextView   // 新しい版があるときだけ出す
     private lateinit var connect: Button
     private lateinit var langBox: Spinner
     private lateinit var version: TextView
@@ -71,6 +72,13 @@ class MainActivity : Activity() {
     @Volatile private var measuring = false
     private var liveGen = 0        // つなぐたびに増やす（前のつながりで測った遅延を、新しいつながりに使わない）
     private var shown = false      // 画面が前に出ているか
+    // アップデート：サーバーにある新しい版（署名を確かめたもの）。つないだとき・そのあと 6 時間ごとに確かめる
+    private var upd: Update.Info? = null
+    @Volatile private var updCheckedAt = 0L
+    private var updBusy = false           // ダウンロード中（そのあとは、押せばいつでもやり直せる）
+    private var updText: String? = null   // 進み具合・結果（null ならふつうの表示）
+    private var downloaded: Update.Info? = null   // 画面が後ろにある間にダウンロードが終わったもの（前に出たら入れる）
+    private var installWanted = false     // 「不明なアプリのインストール」を許可してもらってから入れる
 
     private val dark get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -91,6 +99,7 @@ class MainActivity : Activity() {
         refresh()
         ui.post(tick)
         receive(intent)
+        Thread { Update.cleanup(applicationContext) }.start()
     }
 
     // 画面を回したとき・タブレットで画面を分けたとき：並べ直す（ダークモードの切り替えは、Android が作り直す）
@@ -138,11 +147,42 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    override fun onResume() { super.onResume(); shown = true }
+    override fun onResume() {
+        super.onResume(); shown = true
+        Update.onResult = { r -> ui.post {
+            updText = when (r) {
+                Update.ABORTED -> null   // 自分で取りやめた
+                Update.CONFLICT -> L.t("入っているアプリと署名が違うので、アップデートできません。新しい版の APK を手で入れ直してください。")
+                Update.FAILED -> L.t("アップデートできませんでした。もう一度押してください。")
+                else -> updText
+            }
+            refresh()
+        } }
+        Update.onConfirm = { ui.post { showConfirm() } }
+        // 設定から戻ってきた：許可されていれば続ける（されていなければ、もう一度押すまで何もしない）
+        if (installWanted) {
+            installWanted = false
+            val u = upd
+            if (u != null && (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())) install(u) else { updText = null; refresh() }
+        }
+        // 画面が後ろにあった間に、ダウンロードが終わった・確認の画面が届いた（後ろからは画面を出せないので、前に出たときに出す）
+        downloaded?.let { downloaded = null; install(it) }
+        showConfirm()
+    }
+
+    // Android の「アップデートしますか」の確認の画面を出す（画面が前に出ているときだけ）
+    private fun showConfirm() {
+        if (!shown) return
+        val c = Update.confirm ?: return
+        Update.confirm = null
+        try { startActivity(c) } catch (e: Exception) { updText = L.t("アップデートできませんでした。もう一度押してください。"); refresh() }
+    }
     override fun onPause() { shown = false; liveLast = null; rateUp = -1.0; rateDown = -1.0; super.onPause() }
 
     override fun onDestroy() {
         ui.removeCallbacks(tick)
+        Update.onResult = null
+        Update.onConfirm = null
         super.onDestroy()
     }
 
@@ -191,6 +231,10 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(8))
             setOnClickListener { if (!managing && state != "connecting") manageDevices() }
         }
+        updateLink = text(15f, link).apply {
+            setPadding(0, dp(4), 0, dp(8))
+            setOnClickListener { update() }
+        }
         connect = Button(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             setTextColor(Color.WHITE)
@@ -217,7 +261,7 @@ class MainActivity : Activity() {
             addView(scan, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(pick, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        col.addView(node); col.addView(usageLine); col.addView(liveLine); col.addView(change); col.addView(devicesLink)
+        col.addView(node); col.addView(usageLine); col.addView(liveLine); col.addView(change); col.addView(devicesLink); col.addView(updateLink)
         col.addView(connect, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16); bottomMargin = dp(24) })
         col.addView(langBox, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         col.addView(version, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
@@ -254,6 +298,9 @@ class MainActivity : Activity() {
         devicesLink.text = if (managing) L.t("読み込んでいます…") else L.t("デバイスを管理…")
         devicesLink.visibility = if (l != null && state != "connecting") View.VISIBLE else View.GONE
         if (l != null) node.text = L.t("中継先：") + l.name.ifEmpty { "—" }
+        val u0 = upd
+        updateLink.visibility = if (has && u0 != null) View.VISIBLE else View.GONE
+        if (u0 != null) updateLink.text = updText ?: L.f("アップデート（新しい版：%s）", u0.name)
         liveLine.visibility = if (has && state == "on") View.VISIBLE else View.GONE
         if (has && state == "on") liveLine.text = (if (latency > 0) L.t("遅延：") + latency + " ms　　" else "") +
             L.t("今の速さ：") + (if (rateDown >= 0) "↓ " + rate(rateDown) + "　↑ " + rate(rateUp) else "－")
@@ -412,7 +459,7 @@ class MainActivity : Activity() {
             } else reRegistered = false
             ui.post {
                 if (state != "connecting") return@post   // 待っている間に切られた
-                if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0; resetLive() } else { state = "ng"; notice = why }
+                if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0; updCheckedAt = 0; resetLive() } else { state = "ng"; notice = why }
                 refresh()
             }
         }.start()
@@ -639,11 +686,59 @@ class MainActivity : Activity() {
     @Volatile private var seenIpc: String? = null
     @Volatile private var seenIpcc: String? = null
 
+    // 「アップデート」を押した：中継を通してダウンロードし、確かめてから Android のインストーラーに渡す
+    private fun update() {
+        val u = upd ?: return
+        if (updBusy) return
+        updBusy = true
+        updText = L.f("ダウンロード中… %d%%", 0); refresh()
+        val port = RiftVpnService.httpPort
+        val on = state == "on"
+        Thread {
+            val ok = Update.ready(this, u) || (on && Update.download(this, port, u) { p -> ui.post { if (updBusy) { updText = L.f("ダウンロード中… %d%%", p); refresh() } } })
+            ui.post {
+                updBusy = false
+                if (!ok) {
+                    // 置いてある版が変わったのかもしれない：次に使用量を読むとき（1 分以内）に、新しい版の情報を読み直す
+                    if (on) updCheckedAt = 0
+                    updText = if (on) L.t("新しい版をダウンロードできませんでした。") else L.t("接続してから押してください。")
+                    refresh()
+                } else if (shown) install(u) else downloaded = u
+            }
+        }.start()
+    }
+
+    private fun install(u: Update.Info) {
+        // このアプリからのインストールを許可していなければ、設定を開く（戻ってきたら続ける）
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            installWanted = true
+            updText = L.t("「このアプリからのインストールを許可」をオンにして、戻ってきてください。")
+            refresh()
+            val pkg = android.net.Uri.parse("package:$packageName")
+            val opened = runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg)) }.isSuccess ||
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)) }.isSuccess
+            if (!opened) installWanted = false
+            return
+        }
+        updText = L.t("確認の画面が出たら、アップデートを許可してください（入れている間は接続が切れます。終わったらアプリを開いて、もう一度つないでください）。")
+        refresh()
+        Thread {
+            val ok = Update.install(applicationContext, u)
+            ui.post { if (!ok) { updText = L.t("アップデートできませんでした。もう一度押してください。"); refresh() } }
+        }.start()
+    }
+
     private fun loadUsage() {
         lastUsageAt = System.currentTimeMillis()
         val l = VlessLink.parse(prefs.link) ?: return
         val port = RiftVpnService.httpPort
         Thread {
+            // 新しい版があるか（6 時間ごと）
+            if (System.currentTimeMillis() - updCheckedAt > 6 * 3600_000L) {
+                updCheckedAt = System.currentTimeMillis()
+                val n = Update.latest(port, l.rk)
+                if (n != null && n.code > Update.current(this)) ui.post { if (upd != n) { upd = n; if (!updBusy) updText = null }; refresh() }
+            }
             val u = Net.usage(port, l.id) ?: return@Thread
             // 国の判定をまだ知らせていなければ、使用量を読むついでに知らせる（届かなければ次に読むときにもう一度）
             val dev = prefs.deviceFor(l.id)

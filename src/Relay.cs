@@ -723,6 +723,7 @@ namespace Riftgate
                     Ssh.PlaceCnList(ip, GeoCn.List());   // 送り元の IP が中国かを決めるための、中国の IP の範囲
                     srv.InfoVersion = CloudInit.InfoVersion;
                     srv.ClientSha = null;   // 入れ直したら、友達用アプリも置き直す
+                    srv.AndroidSha = null;
                     S.PushPending = true;   // Xray の設定（info.riftgate をお知らせ係へ回す決まり）も入れ直す
                     S.Save();
                     Log.Write(L.T("サーバーにお知らせ係（使用量・アップデート配布）を入れました"));
@@ -731,6 +732,7 @@ namespace Riftgate
                 if (S.EnsureUpdateKey())
                 {
                     srv.ClientSha = null;   // 新しい鍵で署名し直す
+                    srv.AndroidSha = null;
                     S.Save();
                     Log.Write(L.T("友達用アプリの更新に使う署名の鍵を作りました（友達のリンクに入ります）"));
                 }
@@ -746,6 +748,18 @@ namespace Riftgate
                     srv.ClientSha = mark;
                     S.Save();
                     Log.Write(L.F("友達用アプリ（{0}）をサーバーに置きました", ClientPackage.Version));
+                }
+                var asha = AndroidPackage.Sha;
+                var amark = asha == null ? null : asha + ":" + S.UpdatePublicKey;
+                if (amark != null && srv.AndroidSha != amark)
+                {
+                    var bytes = AndroidPackage.Bytes();
+                    var sig = UpdateSign.SignAndroid(S, AndroidPackage.Code, AndroidPackage.Name, asha, bytes.Length);
+                    Log.Write(L.F("Android の友達用アプリ（{0}）をサーバーに置いています…", AndroidPackage.Name));
+                    Ssh.UploadAndroid(ip, bytes, asha, AndroidPackage.Code, AndroidPackage.Name, sig);
+                    srv.AndroidSha = amark;
+                    S.Save();
+                    Log.Write(L.F("Android の友達用アプリ（{0}）をサーバーに置きました", AndroidPackage.Name));
                 }
             }
             catch (Exception ex) { Log.Write(L.T("お知らせ係の準備に失敗: ") + ex.Message); }

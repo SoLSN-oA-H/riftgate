@@ -26,6 +26,8 @@ Expand-Archive -Path $zip -DestinationPath $xrayDir
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 # 自分用（Riftgate）と友達用（RiftgateClient）の 2 つを作る
+# Android の友達用アプリ（android\build.ps1 -Release で作る）も自分用の exe に入れる。無ければ入れずに作る（サーバーには前の版が残る）
+if (-not (Test-Path (Join-Path $root 'android\app\build\riftgate-release\Riftgate.apk'))) { Write-Warning 'Android APK not found (run android\build.ps1 -Release first); Riftgate.exe will not include it' }
 # 友達用を先に作る（自分用の exe に入れて、サーバー経由で配るため）
 foreach ($p in @(@('client', 'RiftgateClient.exe'), @('src', 'Riftgate.exe'))) {
     dotnet build (Join-Path $root $p[0]) -c Release -nologo

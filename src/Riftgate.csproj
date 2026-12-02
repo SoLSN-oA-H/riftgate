@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.3.1</Version>
+    <Version>1.3.2</Version>
     <Product>Riftgate</Product>
     <!-- 公開する exe に、作った PC のパス（ユーザー名を含む）が入らないように -->
     <DebugType>none</DebugType>
@@ -38,6 +38,9 @@
     <EmbeddedResource Include="$(NuGetPackageRoot)qrcoder\1.6.0\lib\net40\QRCoder.dll" LogicalName="Riftgate.lib.QRCoder.dll" />
     <!-- 友達用アプリ（先に build.ps1 が作る）。サーバーに置いて、友達のアプリの「アップデート」から配る -->
     <EmbeddedResource Include="..\client\bin\Release\net48\RiftgateClient.exe" LogicalName="Riftgate.client.exe" Condition="Exists('..\client\bin\Release\net48\RiftgateClient.exe')" />
+    <!-- Android の友達用アプリ（android\build.ps1 -Release が署名して作る）。同じようにサーバーに置いて配る -->
+    <EmbeddedResource Include="..\android\app\build\riftgate-release\Riftgate.apk" LogicalName="Riftgate.android.apk" Condition="Exists('..\android\app\build\riftgate-release\Riftgate.apk') And Exists('..\android\app\build\riftgate-release\version.txt')" />
+    <EmbeddedResource Include="..\android\app\build\riftgate-release\version.txt" LogicalName="Riftgate.android.version" Condition="Exists('..\android\app\build\riftgate-release\Riftgate.apk') And Exists('..\android\app\build\riftgate-release\version.txt')" />
   </ItemGroup>
 
 </Project>

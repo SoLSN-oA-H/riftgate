@@ -72,5 +72,11 @@ if ($Release) {
     $dist = Join-Path $root '..\dist'
     New-Item -ItemType Directory -Force $dist | Out-Null
     Copy-Item $apk (Join-Path $dist "Riftgate-android-$ver.apk") -Force
+    # ホストの Riftgate.exe に入れる分（サーバーに置いて、友達のアプリの「アップデート」で配る）。中身は「versionCode versionName」
+    $code = (Select-String -Path (Join-Path $root 'app\build.gradle.kts') -Pattern 'versionCode = (\d+)').Matches[0].Groups[1].Value
+    $host_ = Join-Path $root 'app\build\riftgate-release'
+    New-Item -ItemType Directory -Force $host_ | Out-Null
+    Copy-Item $apk (Join-Path $host_ 'Riftgate.apk') -Force
+    [IO.File]::WriteAllText((Join-Path $host_ 'version.txt'), "$code $ver")
     "-> dist\Riftgate-android-$ver.apk  sha256=" + (Get-FileHash -Algorithm SHA256 (Join-Path $dist "Riftgate-android-$ver.apk")).Hash.ToLowerInvariant()
 }
