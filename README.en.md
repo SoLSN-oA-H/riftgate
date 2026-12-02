@@ -48,7 +48,7 @@ Get them from [Releases](https://github.com/SoLSN-oA-H/riftgate/releases) and ru
 ### Where friends are
 - **The friend app works out where the friend is on its own** (from the source IP the server sees, the device settings — time zone, region, SIM — and whether Google can be reached directly; when unsure between a censored country — China, Russia, Iran — and elsewhere, the censored country). Sites of that country (banks, government, shopping, etc.) skip the relay and use the normal connection (so they don't see an IP from an unusual country and block the login). In China, QQ / WeChat (on Android also payment and shopping apps) are direct too
 - If it gets it wrong, choose the country or send everything through the relay in "Manage server ▾" → "Where friends are" (also per friend)
-- For friends who use a game accelerator, the Windows friend app has "Connect games directly" (shown only in China)
+- Friends in China who use a game accelerator: in normal mode of the Windows friend app, game traffic does not go through the relay, so the accelerator works as is
 
 ### Videos inside games (VRChat)
 - **Only game videos can leave from your home**: YouTube inside VRChat (yt-dlp) alone can be sent out through your home connection for a set time (YouTube stops playback from VPS IPs). Friends can choose this from their own app too (up to 3 at a time, with a queue). Keep `Riftgate.exe` running meanwhile

@@ -39,16 +39,12 @@ namespace RiftgateClient
         bool testing;
         readonly LinkLabel lnkChange = new LinkLabel(), lnkLog = new LinkLabel(), lnkDevices = new LinkLabel();
         readonly ComboBox cboLang = new ComboBox();   // 表示の言語（日本語・中文・English・한국어）
-        readonly CheckBox chkAuto = new CheckBox(), chkTun = new CheckBox(), chkGame = new CheckBox();
+        readonly CheckBox chkAuto = new CheckBox(), chkTun = new CheckBox();
         readonly Timer watch = new Timer { Interval = 5000 };
         bool tunActive;   // 今のつながりが全局モードか
         string placeActive = "CN";   // 今のつながりの国（その国のサイトは直接。"" = 全部中継）
         bool chinaActive => placeActive == "CN";   // 今のつながりが中国の決まり（中国のサイト・QQ・WeChat などは直接）か
         volatile string seenIpcc;   // seenIpc と同じときの、その IP の国のコード
-        // 「ゲームは直接つなぐ」は加速器（中国）のためのもの。中国の決まりのときだけ効かせる
-        bool GameDirectOn => S.GameDirect && (connected ? chinaActive : ChinaNext);
-        // 次につなぐときに中国の決まりになりそうか（ホストが中国と決めた・自動で前回が中国）
-        bool ChinaNext => S.Region == "CN" || S.Region == "cn" || (S.Region == null && S.PlaceNow == "CN");
         string chinaCode;       // 今のつながりの国の決め手（ホストに知らせる短い名前）
         bool regionReported;    // 今のつながりの国の判定を、ホストに知らせたか
         bool regionStale;   // ホストが国の指定を変えたが、まだつなぎ直していない（忙しかったなど）
@@ -82,7 +78,7 @@ namespace RiftgateClient
             AutoScaleDimensions = new SizeF(96f, 96f);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            ClientSize = new Size(440, 488);
+            ClientSize = new Size(440, 460);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             Theme.SetMode(S.ThemeMode);
@@ -175,23 +171,12 @@ namespace RiftgateClient
                 if (exitTicks % 30 == 0) RefreshUi();   // 残り時間の表示を進める
             };
 
-            chkGame.SetBounds(20, 356, 400, 28);
-            chkGame.Checked = S.GameDirect;
-            chkGame.CheckedChanged += (o, e) =>
-            {
-                if (S.GameDirect == chkGame.Checked) return;
-                S.GameDirect = chkGame.Checked; S.Save();
-                // つないでいる最中でも、すぐ Windows の設定に反映する（このアプリが入れた設定のときだけ）
-                if (connected && !tunActive && SysProxy.IsOurs(S.Port)) SysProxy.Enable(S.Port, GameDirectOn);
-            };
-
-            chkTun.SetBounds(20, 384, 400, 28);
+            chkTun.SetBounds(20, 356, 400, 28);
             chkTun.Checked = S.Tun;
             chkTun.CheckedChanged += (o, e) =>
             {
                 if (S.Tun == chkTun.Checked) return;
                 S.Tun = chkTun.Checked; S.Save();
-                UpdateGameBox();
                 // つないでいる最中に切り替えたら、いったん切って新しいモードでつなぎ直す
                 // （全局モードにするときで管理者でなければ、Connect が管理者として起動し直す）
                 if (connected && !busy && tunActive != S.Tun)
@@ -203,7 +188,7 @@ namespace RiftgateClient
                 }
             };
 
-            chkAuto.SetBounds(20, 412, 400, 28);
+            chkAuto.SetBounds(20, 384, 400, 28);
             chkAuto.Checked = S.AutoConnect;
             chkAuto.CheckedChanged += (o, e) =>
             {
@@ -212,7 +197,7 @@ namespace RiftgateClient
                 if (err != null) MessageBox.Show(this, err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             };
 
-            cboLang.SetBounds(20, 451, 104, 26);
+            cboLang.SetBounds(20, 423, 104, 26);
             cboLang.DropDownStyle = ComboBoxStyle.DropDownList;
             cboLang.Items.AddRange(L.LangNames);
             cboLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Langs, L.Lang));
@@ -225,13 +210,13 @@ namespace RiftgateClient
             };
             // 画面の明るさ（左クリック：明るい ↔ 暗い、右クリック：Windows に合わせる）
             var btnTheme = Theme.ToggleButton(L.T, m => { lock (S) { S.ThemeMode = m; S.Save(); } });
-            btnTheme.SetBounds(130, 451, 28, 26);
+            btnTheme.SetBounds(130, 423, 28, 26);
             btnTheme.Font = new Font("Segoe UI Symbol", 10f);
             Controls.Add(btnTheme);
-            lnkUpdate.SetBounds(160, 454, 216, 24);   // 「アップデート（新しい版あり）」の太字が収まる幅
+            lnkUpdate.SetBounds(160, 426, 216, 24);   // 「アップデート（新しい版あり）」の太字が収まる幅
             lnkUpdate.TextAlign = ContentAlignment.TopCenter;
             lnkUpdate.LinkClicked += (o, e) => CheckUpdate();
-            lnkLog.SetBounds(376, 454, 44, 24);
+            lnkLog.SetBounds(376, 426, 44, 24);
             lnkLog.TextAlign = ContentAlignment.TopRight;
             // ログはメモ帳（Windows のもの）で開く。関連付けに任せない（管理者のときに、ほかのアプリを管理者で開かないように）
             lnkLog.LinkClicked += (o, e) =>
@@ -256,7 +241,7 @@ namespace RiftgateClient
                 catch { }
             };
 
-            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lblLive, lnkChange, lnkDevices, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkGame, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
+            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lblLive, lnkChange, lnkDevices, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
 
             // つないでいる間は 1 分ごとに使用量（とサーバーの引っ越し先）を読み、1 時間ごとに新しい版を確かめる
             infoTimer.Tick += (o, e) => { if (connected && !busy) RefreshInfo(++infoTicks % 60 == 0); };
@@ -276,20 +261,6 @@ namespace RiftgateClient
             tray.Visible = true;
         }
 
-        // 「ゲームは直接つなぐ」は Windows のプロキシ設定の例外リストなので、全局モードの間は効かない。
-        // 効いているように見えないよう、灰色にして一言そえる（チェックの状態はそのまま残す）
-        void UpdateGameBox()
-        {
-            // Visible は読むと「画面に出ているか」まで含むので、自分の値で決める。
-            // 位置は chkGame の今の位置から（画面の拡大率で、全部の位置が大きくなっているため）
-            bool show = connected ? chinaActive : ChinaNext;
-            chkGame.Visible = show;
-            chkTun.Top = show ? chkGame.Bottom : chkGame.Top;
-            chkAuto.Top = chkTun.Bottom;
-            chkGame.Enabled = !S.Tun;
-            chkGame.Text = L.T(S.Tun ? "ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）" : "ゲームは直接つなぐ（加速器を使うとき）");
-        }
-
         // 言語を変えたときは、文字とフォントを全部作り直す（作り直さない文が残らないように）
         void ApplyLang()
         {
@@ -303,7 +274,6 @@ namespace RiftgateClient
             lnkDevices.Text = L.T("デバイスを管理");
             chkAuto.Text = L.T("Windows の起動時に自動で接続");
             chkTun.Text = L.T("全部のアプリを通す（ゲーム内の動画も。要管理者）");
-            UpdateGameBox();
             lnkLog.Text = L.T("ログ");
             btnSpeed.Text = L.T("速度テスト");
             lnkCopy.Text = L.T("結果をコピー");
@@ -576,7 +546,8 @@ namespace RiftgateClient
                             S.Save();
                             // 管理者のときは、ユーザーのフォルダを調べずに Program Files のコピーを書く（Windows 起動時は普通の権限で動く）
                             RestoreAtLogon.Set(Admin.IsElevated ? Paths.SecureExe : File.Exists(InstalledExe) ? InstalledExe : Application.ExecutablePath);
-                            SysProxy.Enable(port, GameDirectOn);
+                            // 中国の決まりのときは、ゲーム（VRChat）のログインなども直接（加速器が効くように）
+                            SysProxy.Enable(port, place == "CN");
                         }
                         else S.Port = port;   // 全局モードは Windows のプロキシ設定を使わない（速度テストのポートだけ覚える）
                         connected = true;
@@ -585,7 +556,6 @@ namespace RiftgateClient
                         placeIpsMissing = CountryIps.Needed(place) && countryIps == null;
                         chinaCode = Place.Code(why);
                         regionReported = false;
-                        UpdateGameBox();
                         latency = ms;
                         ResetLive();
                         state = "on";
@@ -709,7 +679,7 @@ namespace RiftgateClient
                 var list = new ListBox { IntegralHeight = false };
                 list.SetBounds(14, 112, 432, 120);
                 foreach (var d in r.Devices)
-                    list.Items.Add((d.Kind == "android" ? "Android" : "Windows") + "　" + string.Format(L.T("最後に使った：{0}"), Ago(d.Seen ?? d.Added)) +
+                    list.Items.Add(d.KindName + "　" + string.Format(L.T("最後に使った：{0}"), Ago(d.Seen ?? d.Added)) +
                                    (d.Idle ? "" : "　" + L.T("（1 日以内に使っているので外せません）")));
                 var ok = new Button { Text = L.T("外してこのデバイスで使う"), DialogResult = DialogResult.OK, Enabled = false };
                 ok.SetBounds(14, 242, 260, 34);
@@ -908,7 +878,6 @@ namespace RiftgateClient
                         Disconnect(); state = "off"; RefreshUi(); Connect();
                         return;
                     }
-                    UpdateGameBox();
                     if (usage != null && (usage.HomeActive || usage.Queue > 0) && !exitTimer.Enabled) exitTimer.Start();
                     if (ready != null) readyUpdate = ready;
                     if (reported) { quickLeft = 2; quick.Interval = 4000; quick.Stop(); quick.Start(); }

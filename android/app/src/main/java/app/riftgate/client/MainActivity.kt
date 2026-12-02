@@ -395,14 +395,15 @@ class MainActivity : Activity() {
         try {
             xraylib.Xraylib.start(XrayConfig.plain(invite, port), 0, xrayAssetDir(this).absolutePath)
             val key = prefs.deviceKey()
-            var r = Net.activate(port, invite.id, key) ?: return null
+            val kind = Kind.of(this)
+            var r = Net.activate(port, invite.id, key, kind) ?: return null
             if (r.unlimited) { prefs.setUnlimited(invite.id); return null }
             if (r.full && r.devices.isNotEmpty()) {
                 // このリンクを使っているデバイスを見せ、使わなくなったデバイス（1 日使っていないもの）を選んで外してもらう
                 val pick = pickDeviceToRemove(r)
                 if (pick != null) {
                     when (Net.kick(port, invite.id, key, pick)) {
-                        "ok" -> { android.util.Log.i("Riftgate", "register: removed an unused device"); r = Net.activate(port, invite.id, key) ?: r }
+                        "ok" -> { android.util.Log.i("Riftgate", "register: removed an unused device"); r = Net.activate(port, invite.id, key, kind) ?: r }
                         "recent" -> return L.t("そのデバイスは 1 日以内に使われているので外せませんでした。")
                     }
                 }
@@ -410,7 +411,8 @@ class MainActivity : Activity() {
             if (r.full) return L.f("このリンクで使えるデバイスの数（%d 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。", r.max)
             if (r.id == null || r.video == null) return null
             prefs.setDevice(invite.id, Prefs.Device(r.id!!, r.video!!, key))
-            android.util.Log.i("Riftgate", "this device is registered")
+            if (r.kind == "vr") prefs.setVrSent(invite.id)
+            android.util.Log.i("Riftgate", "this device is registered (" + r.kind + ")")
             return null
         } catch (e: Throwable) {
             android.util.Log.w("Riftgate", "register: " + e.message)
@@ -459,9 +461,26 @@ class MainActivity : Activity() {
             } else reRegistered = false
             ui.post {
                 if (state != "connecting") return@post   // 待っている間に切られた
-                if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0; updCheckedAt = 0; resetLive() } else { state = "ng"; notice = why }
+                if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0; updCheckedAt = 0; resetLive(); fixVrKind(l) } else { state = "ng"; notice = why }
                 refresh()
             }
+        }.start()
+    }
+
+    // VR を見分けられない前の版（0.4.5 まで）で登録した VR は、サーバーに android と残っている。
+    // つながったら、同じ登録の印で「vr」と頼み直す（サーバーは種類だけ直す。新しい登録は作らない）。
+    // 古いサーバー（vr を知らない）のときに毎回頼まないよう、アプリを起動している間は 1 回だけ。
+    // つないでいる中継のポートだけを使う（一時的な Xray を立てると、すぐつなぎ直したときに中継の Xray とぶつかるため）
+    private var vrTried = false
+    private fun fixVrKind(l: VlessLink) {
+        if (vrTried || prefs.vrSentFor(l.id) || Kind.of(this) != "vr") return
+        val dev = prefs.deviceFor(l.id) ?: return
+        vrTried = true
+        Thread {
+            val port = RiftVpnService.httpPort
+            if (!RiftVpnService.running || port <= 0) return@Thread
+            val r = Net.activate(port, l.id, dev.key, "vr")
+            if (r != null && r.kind == "vr" && r.id == dev.id) { prefs.setVrSent(l.id); android.util.Log.i("Riftgate", "device kind: vr") }
         }.start()
     }
 
@@ -486,7 +505,7 @@ class MainActivity : Activity() {
             }
         }
         val items = r.devices.map { d ->
-            (if (d.kind == "android") "Android" else "Windows") + "　" + L.f("最後に使った：%s", ago(d.seen ?: d.added)) +
+            Kind.name(d.kind) + "　" + L.f("最後に使った：%s", ago(d.seen ?: d.added)) +
                 if (d.idle) "" else "　" + L.t("（1 日以内に使っているので外せません）")
         }.toTypedArray()
         val done = java.util.concurrent.CountDownLatch(1)
@@ -580,7 +599,7 @@ class MainActivity : Activity() {
                 val can = d.h == mine || d.idle
                 group.addView(android.widget.RadioButton(this).apply {
                     id = View.generateViewId()
-                    text = (if (d.kind == "android") "Android" else "Windows") + (if (d.h == mine) L.t("（このデバイス）") else "") + "　" +
+                    text = Kind.name(d.kind) + (if (d.h == mine) L.t("（このデバイス）") else "") + "　" +
                         L.f("最後に使った：%s", ago(d.seen ?: d.added)) + if (can) "" else "　" + L.t("（外せません）")
                     isEnabled = can
                     setOnClickListener { chosen = i; dlg?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = true }

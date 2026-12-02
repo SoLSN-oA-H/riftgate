@@ -123,7 +123,7 @@ namespace RiftgateClient
                 head.Text = u.Max > 0 ? string.Format(L.T("このリンクで使っているデバイス（上限 {0} 台）"), u.Max) : L.T("このリンクで使っているデバイス（制限なし）");
                 var mine = Mine;
                 foreach (var d in devs)
-                    list.Items.Add((d.Kind == "android" ? "Android" : "Windows") + (d.H == mine ? L.T("（このデバイス）") : "") + "　" +
+                    list.Items.Add(d.KindName + (d.H == mine ? L.T("（このデバイス）") : "") + "　" +
                                    string.Format(L.T("最後に使った：{0}"), Ago(d.Seen ?? d.Added)) + (CanRemove(d) ? "" : "　" + L.T("（外せません）")));
                 if (devs.Count == 0) list.Items.Add(L.T("（まだありません）"));
             }

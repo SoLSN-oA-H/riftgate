@@ -124,7 +124,9 @@ namespace Riftgate
 
         public static bool IsValid(Device d) =>
             d != null && Guid.TryParse(d.Id, out var a) && a.ToString() == d.Id && Guid.TryParse(d.Video, out var b) && b.ToString() == d.Video &&
-            d.Key != null && System.Text.RegularExpressions.Regex.IsMatch(d.Key, "^[0-9a-f]{16}$") && (d.Kind == "win" || d.Kind == "android");
+            d.Key != null && System.Text.RegularExpressions.Regex.IsMatch(d.Key, "^[0-9a-f]{16}$") && (d.Kind == "win" || d.Kind == "android" || d.Kind == "vr");
+        // 画面とログに出す種類の名前（vr は Android の VR ヘッドセット）
+        public static string KindName(string kind) => kind == "android" ? "Android" : kind == "vr" ? "VR" : "Windows";
         public string Email(string friend) => "d:" + Id + ":" + friend;
         public string VideoEmail(string friend) => Friend.VideoPrefix + Id + ":" + friend;
     }

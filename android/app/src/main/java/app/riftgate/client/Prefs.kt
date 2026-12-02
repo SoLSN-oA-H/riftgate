@@ -88,6 +88,10 @@ class Prefs(ctx: Context) {
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     fun unlimitedFor(invite: String) = sp.getString("unlimited", null) == hash(invite)
     fun setUnlimited(invite: String?) { sp.edit().putString("unlimited", invite?.let { hash(it) }).apply() }
+
+    // このリンクで「VR」とサーバーに知らせ終えたか（VR を見分けられない前の版で android として登録した VR を、1 回だけ直すため）
+    fun vrSentFor(invite: String) = sp.getString("vrSent", null) == hash(invite)
+    fun setVrSent(invite: String) { sp.edit().putString("vrSent", hash(invite)).apply() }
 }
 
 private object Secret {

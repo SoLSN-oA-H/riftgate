@@ -76,8 +76,9 @@ object Net {
     }
 
     // 登録の返事
+    // kind：サーバーが受け付けた種類（古いサーバーは vr を知らないので android で頼み直す）
     data class Act(val id: String? = null, val video: String? = null, val unlimited: Boolean = false, val full: Boolean = false, val max: Int = 0,
-                   val now: Date? = null, val devices: List<Dev> = emptyList())
+                   val now: Date? = null, val devices: List<Dev> = emptyList(), val kind: String = "android")
     // 台数がいっぱいのときに見せる、このリンクを使っているデバイス（h は一覧の印。デバイスの ID そのものは見せない）
     data class Dev(val h: String, val kind: String, val seen: Date?, val added: Date?, val idle: Boolean,
                    val ipc: String? = null,    // サーバーが送り元の IP で決めた、中国か（cn / other / null）
@@ -85,15 +86,23 @@ object Net {
 
     // このデバイスを登録する（招待の鍵＝リンクの ID で頼み、このデバイス専用の ID をもらう）。
     // 返事が無い・古いサーバー（登録が無い）なら null（そのときはリンクの ID のままつなぐ）
-    fun activate(port: Int, invite: String, key: String): Act? {
+    // kind：このデバイスの種類（android / vr）。同じデバイスでもう一度頼むと、サーバーは種類だけ直す
+    fun activate(port: Int, invite: String, key: String, kind: String = "android"): Act? {
         val g = runCatching { java.util.UUID.fromString(invite).toString() }.getOrNull() ?: return null
         if (!Regex("^[0-9a-f]{16}$").matches(key)) return null
-        try {
-            val c = open(port, "http://info.riftgate/u/$g/activate/android/$key", 15000)
+        fun ask(k: String): Int {
+            val c = open(port, "http://info.riftgate/u/$g/activate/$k/$key", 15000)
             c.requestMethod = "POST"
             c.doOutput = true
             c.setFixedLengthStreamingMode(0)
-            try { if (c.responseCode !in 200..299) return null } finally { c.disconnect() }
+            try { return c.responseCode } finally { c.disconnect() }
+        }
+        var sent = if (kind == "vr") "vr" else "android"
+        try {
+            var code = ask(sent)
+            // vr を知らない古いサーバー（Riftgate.exe 1.3.2 まで）は 404 を返すので、android で頼み直す
+            if (code == 404 && sent == "vr") { sent = "android"; code = ask(sent) }
+            if (code !in 200..299) return null
         } catch (e: Exception) {
             return null
         }
@@ -106,10 +115,10 @@ object Net {
                     if (c.responseCode == 200) {
                         val o = JSONObject(c.inputStream.bufferedReader().use { it.readText().take(4096) })
                         val max = o.optInt("max", 0)
-                        if (o.optBoolean("unlimited", false)) return Act(unlimited = true, max = max)
-                        if (o.optString("error") == "full") return Act(full = true, max = max, now = utc(o.optString("now")), devices = devs(o, "devices"))
+                        if (o.optBoolean("unlimited", false)) return Act(unlimited = true, max = max, kind = sent)
+                        if (o.optString("error") == "full") return Act(full = true, max = max, now = utc(o.optString("now")), devices = devs(o, "devices"), kind = sent)
                         val id = o.optString("id"); val video = o.optString("video")
-                        if (runCatching { java.util.UUID.fromString(id); java.util.UUID.fromString(video) }.isSuccess) return Act(id = id, video = video, max = max)
+                        if (runCatching { java.util.UUID.fromString(id); java.util.UUID.fromString(video) }.isSuccess) return Act(id = id, video = video, max = max, kind = sent)
                         return null
                     }
                 } finally { c.disconnect() }
@@ -125,7 +134,7 @@ object Net {
             val d = a.optJSONObject(i) ?: return@mapNotNull null
             val h = d.optString("h")
             if (!Regex("^[0-9a-f]{12}$").matches(h)) null
-            else Dev(h, if (d.optString("kind") == "android") "android" else "win", utc(d.optString("seen")), utc(d.optString("added")), d.optBoolean("idle", false),
+            else Dev(h, d.optString("kind").takeIf { it == "android" || it == "vr" } ?: "win", utc(d.optString("seen")), utc(d.optString("added")), d.optBoolean("idle", false),
                      d.optString("ipc").takeIf { it == "cn" || it == "other" }, d.optString("ipcc").takeIf { Place.isCode(it) })
         }
     }

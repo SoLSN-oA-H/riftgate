@@ -238,7 +238,6 @@ namespace RiftgateClient
         public bool AutoConnect { get; set; }
         public bool Tun { get; set; }              // 全局モード：PC の全部のアプリの通信を中継に通す（管理者権限が必要）
         public string SkipSha { get; set; }        // 「前の版に戻す」で戻した版（自動ではもう入れない）
-        public bool GameDirect { get; set; } = true; // ゲーム（VRChat）は中継を通さず直接つなぐ（加速器を使うとき）
         public int TunLeakLevel { get; set; } = 1;   // 全局モードで、前にうまくいった漏れ止めの段階（1 = DNS のポートを止める）
         public List<string> HomeSites { get; set; }   // 家から出すサイト（ホストが決めたもの。サーバーから受け取る。null なら最初の決まり）
         public List<string> HomeApps { get; set; }    // 家から出すアプリ（同上）
@@ -530,8 +529,6 @@ namespace RiftgateClient
             ["● 更新が必要です"] = "● 需要更新",
             ["新しい版があります。更新しないと使えません。"] = "有新版本，更新后才能使用。",
             ["更新"] = "更新",
-            ["ゲームは直接つなぐ（加速器を使うとき）"] = "游戏直连（用加速器时勾选）",
-            ["ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）"] = "游戏直连（全局模式时无效）",
             ["今月の使用量："] = "本月已用：",
             ["（{0} 時点）"] = "（{0} 更新）",
             ["アップデート"] = "检查更新",
@@ -655,8 +652,6 @@ namespace RiftgateClient
             ["● 更新が必要です"] = "● Update required",
             ["新しい版があります。更新しないと使えません。"] = "A new version is available. Update to continue.",
             ["更新"] = "Update",
-            ["ゲームは直接つなぐ（加速器を使うとき）"] = "Connect games directly (with an accelerator)",
-            ["ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）"] = "Connect games directly (no effect in global mode)",
             ["今月の使用量："] = "This month: ",
             ["（{0} 時点）"] = " (updated {0})",
             ["アップデート"] = "Check for updates",
@@ -780,8 +775,6 @@ namespace RiftgateClient
             ["● 更新が必要です"] = "● 업데이트 필요",
             ["新しい版があります。更新しないと使えません。"] = "새 버전이 있습니다. 업데이트해야 사용할 수 있습니다.",
             ["更新"] = "업데이트",
-            ["ゲームは直接つなぐ（加速器を使うとき）"] = "게임 직접 연결(가속기를 쓸 때)",
-            ["ゲームは直接つなぐ（「全部のアプリを通す」の間は効きません）"] = "게임 직접 연결(전역 모드에서는 효과 없음)",
             ["今月の使用量："] = "이번 달 사용량: ",
             ["（{0} 時点）"] = " ({0} 기준)",
             ["アップデート"] = "업데이트 확인",
@@ -878,7 +871,12 @@ namespace RiftgateClient
         public List<DevInfo> Devices = new List<DevInfo>();       // 台数がいっぱいのとき：このリンクを使っているデバイス
     }
     // 台数がいっぱいのときに見せる、このリンクを使っているデバイス（H は一覧の印。デバイスの ID そのものは見せない）
-    class DevInfo { public string H, Kind, Ipc, Ipcc; public DateTime? Seen, Added; public bool Idle; }   // Ipc：サーバーが送り元の IP で決めた、中国か（cn / other / null）。Ipcc：その IP の国のコード
+    class DevInfo
+    {
+        public string H, Kind, Ipc, Ipcc; public DateTime? Seen, Added; public bool Idle;
+        // 画面に出す種類の名前（vr は Android の VR ヘッドセット）
+        public string KindName => Kind == "android" ? "Android" : Kind == "vr" ? "VR" : "Windows";
+    }   // Ipc：サーバーが送り元の IP で決めた、中国か（cn / other / null）。Ipcc：その IP の国のコード
 
     // ---------- 友達からもらうリンク ----------
     class VlessLink
@@ -1054,6 +1052,11 @@ namespace RiftgateClient
             "WeChat.exe", "Weixin.exe", "WeChatAppEx.exe", "WeChatOCR.exe", "WeChatPlayer.exe", "WXWork.exe", "wechat.exe", "weixin.exe",
         };
 
+        // ゲームの加速器が自分のサーバーへ送る通信。全局モードでも中継を通さず直接出す（どの国の決まりでも）。
+        // 中継を通すと、加速器の近道が大阪を回る遠回りになる（UU で CS2 のシンガポールが 61 ms → 148 ms になった）。
+        // ほかの加速器は、ぶつかったときにタスクマネージャーで見た名前を足す
+        static readonly string[] AcceleratorApps = { "uu.exe", "UU.exe", "Uu.exe" };
+
         static readonly object[] CnDirect =
         {
             D("process", RealIpApps, "outboundTag", "direct"),
@@ -1162,6 +1165,7 @@ namespace RiftgateClient
                 D("inboundTag", new[] { "tun" }, "ip", new[] { "::/0" }, "outboundTag", "block"),
                 // 中継サーバーそのものへの通信（速度テストの往復時間など）は直接
                 hostIsIp ? D("ip", new[] { l.Host }, "outboundTag", "direct") : D("domain", new[] { "full:" + l.Host }, "outboundTag", "direct"),
+                D("process", AcceleratorApps, "outboundTag", "direct"),
             };
             rules.AddRange(VideoRule(videoUuid, apps, sites));
             rules.AddRange(PlaceDirect(place, countryIps));
@@ -1623,9 +1627,9 @@ namespace RiftgateClient
         public static string Addr(int port) => "127.0.0.1:" + port;
         // テスト用：Windows の設定を変えない
         public static bool Disabled => Environment.GetEnvironmentVariable("RIFTGATE_CLIENT_NO_SYSPROXY") == "1";
-        // 中継を通さない宛先。家の中のアドレスと、gameDirect のときはゲーム（VRChat）の通信先も：
+        // 中継を通さない宛先。家の中のアドレスと、gameDirect（中国の決まり）のときはゲーム（VRChat）の通信先も：
         // 加速器を使うときは、ゲーム本体が直接つなぐ方が速く、中継の通信量も減らない。
-        // ただしゲームの中の動画（YouTube など）は見られなくなることがあるので、本人が切り替えられるようにする
+        // ゲームの中の動画は、どちらにしても全局モード（このプロキシ設定を使わない）が要るので、ここでは関係ない
         static string Bypass(bool gameDirect) => "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;169.254.*;" +
                               (gameDirect ? Xray.GameBypassHosts : "") + "<local>";
 
@@ -1846,7 +1850,7 @@ namespace RiftgateClient
                     if (x is Dictionary<string, object> d && d.TryGetValue("h", out var hv) && hv is string hs && System.Text.RegularExpressions.Regex.IsMatch(hs, "^[0-9a-f]{12}$") && list.Count < 10)
                         list.Add(new DevInfo
                         {
-                            H = hs, Kind = d.TryGetValue("kind", out var kv) && kv as string == "android" ? "android" : "win",
+                            H = hs, Kind = d.TryGetValue("kind", out var kv) && (kv as string == "android" || kv as string == "vr") ? (string)kv : "win",
                             Seen = When(d, "seen"), Added = When(d, "added"), Idle = d.TryGetValue("idle", out var iv) && iv is bool ib && ib,
                             Ipc = d.TryGetValue("ipc", out var pv) && (pv as string == "cn" || pv as string == "other") ? (string)pv : null,
                             Ipcc = d.TryGetValue("ipcc", out var cv) && Place.IsCode(cv as string) ? (string)cv : null,

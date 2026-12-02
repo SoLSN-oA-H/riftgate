@@ -531,9 +531,9 @@ namespace Riftgate
                 var gone = before.Where(o => !now.Any(d => d.Id == o.Id) && !S.RemovedDevices.Contains(o.Id)).ToList();
                 f.Devices = now.Where(d => !S.RemovedDevices.Contains(d.Id)).ToList();
                 foreach (var d in added.Where(d => !S.RemovedDevices.Contains(d.Id)))
-                    Log.Write(L.F("「{0}」のデバイスが登録されました（{1}）", f.Name, d.Kind == "android" ? "Android" : "Windows"));
+                    Log.Write(L.F("「{0}」のデバイスが登録されました（{1}）", f.Name, Device.KindName(d.Kind)));
                 foreach (var d in gone)
-                    Log.Write(L.F("「{0}」が自分のデバイスの登録を外しました（{1}）", f.Name, d.Kind == "android" ? "Android" : "Windows"));
+                    Log.Write(L.F("「{0}」が自分のデバイスの登録を外しました（{1}）", f.Name, Device.KindName(d.Kind)));
                 // 一度でも登録した友達は、全部外しても招待の鍵だけでは出られないままにする（サーバーも同じ）
                 if (f.Devices.Count > 0 && !f.StrictInvite) f.StrictInvite = true;
             }

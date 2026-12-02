@@ -10,8 +10,8 @@ android {
         applicationId = "app.riftgate.client"
         minSdk = 26          // Android 8.0 以降
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.4.5"
+        versionCode = 24
+        versionName = "0.4.6"
         ndk { abiFilters += listOf("arm64-v8a") }   // 今のスマホはほぼ全部 64 ビット（Xray もこれだけビルドする）
     }
 

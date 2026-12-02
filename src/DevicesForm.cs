@@ -122,7 +122,7 @@ namespace Riftgate
         string[] Row(Device d)
         {
             var now = (friend.Devices ?? new List<Device>()).FirstOrDefault(x => x.Id == d.Id) ?? d;
-            return new[] { d.Kind == "android" ? "Android" : "Windows", RegionText(now), CountryNames.IsCode(now.IpCountryCode) ? CountryNames.Name(now.IpCountryCode) : "－", RateText(now), UsedText(now), When(now.Seen), When(now.Added) };
+            return new[] { Device.KindName(d.Kind), RegionText(now), CountryNames.IsCode(now.IpCountryCode) ? CountryNames.Name(now.IpCountryCode) : "－", RateText(now), UsedText(now), When(now.Seen), When(now.Added) };
         }
 
         static string RegionText(Device d)
