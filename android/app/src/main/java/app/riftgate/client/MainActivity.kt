@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.net.TrafficStats
 import android.text.InputType
 import android.util.TypedValue
@@ -382,6 +383,10 @@ class MainActivity : Activity() {
     }
 
     private var reRegistered = false   // 断られたので登録し直した（続けて何度もしない）
+    // 登録した直後：この時（起動してからのミリ秒。時計合わせでずれない）まではつながらなくても試し直す（サーバーの中継の入れ直し待ち）
+    @Volatile private var settleUntil = 0L
+    @Volatile private var clearedId: String? = null   // 断られて登録し直す前の、このデバイスの ID
+    @Volatile private var gen = 0   // つなぐ処理の世代（切ってすぐつなぎ直したとき、前の処理が新しい処理を邪魔しないように）
 
     // このデバイスの登録を確かめる。まだなら、招待の鍵（リンクの ID）でサーバーに頼み、このデバイス専用の ID をもらう。
     // 登録できない（台数がいっぱい）ときは理由を返す。古いサーバー・返事が無いときは null（リンクの ID のままつなぐ）
@@ -405,12 +410,19 @@ class MainActivity : Activity() {
                     when (Net.kick(port, invite.id, key, pick)) {
                         "ok" -> { android.util.Log.i("Riftgate", "register: removed an unused device"); r = Net.activate(port, invite.id, key, kind) ?: r }
                         "recent" -> return L.t("そのデバイスは 1 日以内に使われているので外せませんでした。")
+                        "busy" -> return L.t("デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。")
                     }
                 }
             }
+            // 登録や削除が続いた（1 時間に 6 回まで）：理由を出す（招待の鍵のままつなぐと、ただ断られて理由が分からないため）
+            if (r.busy) return L.t("デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。")
             if (r.full) return L.f("このリンクで使えるデバイスの数（%d 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。", r.max)
             if (r.id == null || r.video == null) return null
             prefs.setDevice(invite.id, Prefs.Device(r.id!!, r.video!!, key))
+            // サーバーは返事をしてから中継を入れ直す（直前にも入れ直していれば最大 5 秒待つ）。そのあいだにつなぐと断られるので、少しのあいだ試し直す
+            // （断られて登録し直し、前と同じ ID が返ってきたときは、サーバーは何も変えていないので待たない）
+            if (r.id != clearedId) settleUntil = SystemClock.elapsedRealtime() + 15_000
+            clearedId = null
             if (r.kind == "vr") prefs.setVrSent(invite.id)
             android.util.Log.i("Riftgate", "this device is registered (" + r.kind + ")")
             return null
@@ -426,6 +438,7 @@ class MainActivity : Activity() {
         val l = VlessLink.parse(prefs.link) ?: return
         state = "connecting"; notice = null; refresh()
         RiftVpnService.lastError = null
+        val myGen = ++gen
         Thread {
             val regError = register(l)
             if (regError != null) {
@@ -445,13 +458,22 @@ class MainActivity : Activity() {
             val until = System.currentTimeMillis() + 15_000
             while (!RiftVpnService.running && RiftVpnService.lastError == null && System.currentTimeMillis() < until) Thread.sleep(100)
             val err = RiftVpnService.lastError
-            val ms = if (RiftVpnService.running) Net.test(RiftVpnService.httpPort) else -1
+            var ms = if (RiftVpnService.running) Net.test(RiftVpnService.httpPort) else -1
+            // 登録した直後は、サーバーが中継を入れ直し終わるまで（登録から 15 秒まで）2 秒ごとに試し直す
+            while (ms <= 0 && RiftVpnService.running && myGen == gen && state == "connecting" && SystemClock.elapsedRealtime() < settleUntil) {
+                Thread.sleep(2000)
+                if (RiftVpnService.running && myGen == gen && state == "connecting") ms = Net.test(RiftVpnService.httpPort)
+            }
+            // 待っている間に切られた・つなぎ直された：登録の控えは消さない（つなぎ直した新しい処理の待ち時間も消さない）
+            if (myGen != gen || state != "connecting") { if (myGen == gen) settleUntil = 0L; return@Thread }
+            settleUntil = 0L
             var why: String? = null
             if (ms <= 0) {
                 RiftVpnService.stop(this)
                 val reach = Net.reach(l.host, l.port)
                 // 届くのに断られた：このデバイスが外された・台数の制限が付いたのかもしれない。登録し直して、1 回だけつなぎ直す
                 if (reach && !reRegistered && (prefs.deviceFor(l.id) != null || prefs.unlimitedFor(l.id))) {
+                    clearedId = prefs.deviceFor(l.id)?.id   // 同じ ID が返ってきたら、サーバーは中継を入れ直さないので待たない
                     prefs.clearDevice(); prefs.setUnlimited(null)
                     reRegistered = true
                     ui.post { if (state == "connecting") { state = "off"; begin() } }
@@ -633,11 +655,12 @@ class MainActivity : Activity() {
         managing = true; refresh()
         val key = prefs.deviceKey()
         Thread {
-            val result = viaInfo(l) { p -> if (self) (if (dev != null && Net.deactivate(p, l.id, dev.key)) "ok" else null) else Net.kick(p, l.id, key, d.h) }
+            val result = viaInfo(l) { p -> if (self) (if (dev != null) Net.deactivate(p, l.id, dev.key) else null) else Net.kick(p, l.id, key, d.h) }
             if (result == "ok" && self) { prefs.clearDevice(); android.util.Log.i("Riftgate", "this device is unregistered") }
             val msg = when (result) {
                 "ok" -> L.t(if (self) "このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。" else "選んだデバイスの登録を外しました。")
                 "recent" -> L.t("そのデバイスは 1 日以内に使われているので外せませんでした。")
+                "busy" -> L.t("デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度試してください。")
                 else -> L.t("登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。")
             }
             ui.post {

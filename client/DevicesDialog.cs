@@ -155,12 +155,12 @@ namespace RiftgateClient
             working = true; UpdateButtons();
             Task.Run(() =>
             {
-                string result = null;   // "ok" / "recent" / null
+                string result = null;   // "ok" / "recent" / "busy" / null
                 try
                 {
                     int p = Port();
                     if (p > 0)
-                        result = self ? (Info.Deactivate(p, link.Id, dev.Key) ? "ok" : null) : Info.Kick(p, link.Id, key, d.H);
+                        result = self ? Info.Deactivate(p, link.Id, dev.Key) : Info.Kick(p, link.Id, key, d.H);
                 }
                 catch (Exception ex) { Log.Write("devices: " + ex.Message); }
                 if (IsDisposed) return;
@@ -175,6 +175,7 @@ namespace RiftgateClient
                     else if (result == "ok") Log.Write("removed another device of this link");
                     var msg = result == "ok" ? (self ? L.T("このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。") : L.T("選んだデバイスの登録を外しました。"))
                             : result == "recent" ? L.T("そのデバイスは 1 日以内に使われているので外せませんでした。")
+                            : result == "busy" ? L.T("デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度試してください。")
                             : L.T("登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。");
                     Reload(msg);
                 }));

@@ -454,6 +454,8 @@ namespace RiftgateClient
             ["このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。"] = "已移除本机的登记。其他设备可以使用同一个链接。",
             ["登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。"] = "无法移除登记。可能连不上服务器，或服务器版本较旧。请稍后再试。",
             ["このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"] = "这个链接可使用的设备数（{0} 台）已满。请在不用的设备的应用里点击“移除本机登记”，或者请朋友帮你移除。",
+            ["デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。"] = "设备的登记和移除次数太多，暂时无法处理。请过 1 小时左右再连接。",
+            ["デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度試してください。"] = "设备的登记和移除次数太多，暂时无法处理。请过 1 小时左右再试。",
             ["Riftgate"] = "Riftgate",   // 中国語でも名前は Riftgate のまま
             ["● 未接続"] = "● 未连接",
             ["● 接続中…"] = "● 正在连接…",
@@ -577,6 +579,8 @@ namespace RiftgateClient
             ["このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。"] = "This device was unregistered. You can use the same link on another device.",
             ["登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。"] = "Could not unregister. The server may be unreachable or too old. Please try again later.",
             ["このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"] = "This link is already used on its maximum number of devices ({0}). In the app on a device you no longer use, choose \"Unregister this device\", or ask your friend to remove one.",
+            ["デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。"] = "Devices were registered or removed too many times in the last hour, so this is paused for now. Please connect again in about an hour.",
+            ["デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度試してください。"] = "Devices were registered or removed too many times in the last hour, so this is paused for now. Please try again in about an hour.",
             ["Riftgate"] = "Riftgate",
             ["● 未接続"] = "● Not connected",
             ["● 接続中…"] = "● Connecting…",
@@ -700,6 +704,8 @@ namespace RiftgateClient
             ["このデバイスの登録を外しました。ほかのデバイスで、同じリンクを使えます。"] = "이 기기의 등록을 해제했습니다. 다른 기기에서 같은 링크를 쓸 수 있습니다.",
             ["登録を外せませんでした。サーバーにつながらないか、サーバーの版が古いのかもしれません。少したってからもう一度試してください。"] = "등록을 해제하지 못했습니다. 서버에 연결되지 않거나 서버 버전이 오래되었을 수 있습니다. 잠시 후 다시 시도해 주세요.",
             ["このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"] = "이 링크로 쓸 수 있는 기기 수({0}대)가 다 찼습니다. 쓰지 않는 기기의 앱에서 \"이 기기 등록 해제\"를 누르거나, 친구에게 제거해 달라고 하세요.",
+            ["デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。"] = "기기 등록과 해제가 너무 많아 잠시 요청을 처리할 수 없습니다. 1시간쯤 뒤에 다시 연결해 주세요.",
+            ["デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度試してください。"] = "기기 등록과 해제가 너무 많아 잠시 요청을 처리할 수 없습니다. 1시간쯤 뒤에 다시 시도해 주세요.",
             ["Riftgate"] = "Riftgate",
             ["● 未接続"] = "● 연결 안 됨",
             ["● 接続中…"] = "● 연결 중…",
@@ -867,6 +873,7 @@ namespace RiftgateClient
     class ActResult
     {
         public string Id, Video; public bool Unlimited, Full; public int Max;
+        public bool Busy;                                         // 登録や削除が 1 時間に 6 回を超えたので、サーバーが今は受け付けない
         public DateTime? Now;                                     // サーバーの今の時刻（「何日前」をサーバーの時計で数える）
         public List<DevInfo> Devices = new List<DevInfo>();       // 台数がいっぱいのとき：このリンクを使っているデバイス
     }
@@ -1831,6 +1838,7 @@ namespace RiftgateClient
                     r.Devices = Devs(o, "devices");
                     return r;
                 }
+                if (o.TryGetValue("error", out var eb) && eb as string == "busy") { r.Busy = true; return r; }
                 if (o.TryGetValue("id", out var id) && Guid.TryParse(id as string, out var ig) && o.TryGetValue("video", out var v) && Guid.TryParse(v as string, out var vg))
                 {
                     r.Id = ig.ToString(); r.Video = vg.ToString(); return r;
@@ -1884,6 +1892,7 @@ namespace RiftgateClient
                 var err = o.TryGetValue("error", out var e) ? e as string : null;
                 if (err == "gone") return "ok";
                 if (err == "recent") return "recent";
+                if (err == "busy") return "busy";   // 登録や削除が 1 時間に 6 回を超えた
                 return null;
             }
             Log.Write("kick: no answer");
@@ -1935,10 +1944,10 @@ namespace RiftgateClient
         }
 
         // このデバイスの登録を外す（ライセンスの「この PC の認証を外す」と同じ）。このデバイスだけが持つ鍵で頼む。
-        // 外せたら true。返事が無い・古いサーバーなら false
-        public static bool Deactivate(int port, string invite, string key)
+        // 外せたら "ok"、登録や削除が 1 時間に 6 回を超えたら "busy"。返事が無い・古いサーバーなら null
+        public static string Deactivate(int port, string invite, string key)
         {
-            if (!Guid.TryParse(invite, out var g) || key == null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[0-9a-f]{16}$")) return false;
+            if (!Guid.TryParse(invite, out var g) || key == null || !System.Text.RegularExpressions.Regex.IsMatch(key, "^[0-9a-f]{16}$")) return null;
             try
             {
                 var req = Req(port, "/u/" + g + "/deactivate/" + key, 15000);
@@ -1946,15 +1955,16 @@ namespace RiftgateClient
                 req.ContentLength = 0;
                 using (var res = (HttpWebResponse)req.GetResponse()) { }
             }
-            catch (Exception ex) { Log.Write("deactivate: " + ex.Message); return false; }
+            catch (Exception ex) { Log.Write("deactivate: " + ex.Message); return null; }
             for (int i = 0; i < 20; i++)
             {
                 System.Threading.Thread.Sleep(1500);
                 var o = GetJson(port, "/u/" + g + "/activate/" + key, quiet: true);
-                if (o != null && o.TryGetValue("removed", out var r) && r is bool rb && rb) return true;
+                if (o != null && o.TryGetValue("removed", out var r) && r is bool rb && rb) return "ok";
+                if (o != null && o.TryGetValue("error", out var e) && e as string == "busy") return "busy";
             }
             Log.Write("deactivate: no answer");
-            return false;
+            return null;
         }
 
         static long Num(Dictionary<string, object> o, string k) =>

@@ -512,10 +512,18 @@ namespace RiftgateClient
                     }
                     // 自分の xray が動いていて、そのポートを使っていることを確かめてから試す
                     if (xray.Running && !Net.PortFree(port)) ms = Net.Test(port);
+                    // 登録した直後は、サーバーが中継を入れ直し終わるまで（登録から 15 秒まで）2 秒ごとに試し直す
+                    while (ms <= 0 && xray.Running && !exiting && System.Diagnostics.Stopwatch.GetTimestamp() < settleUntil)
+                    {
+                        System.Threading.Thread.Sleep(2000);
+                        if (xray.Running && !exiting && !Net.PortFree(port)) ms = Net.Test(port);
+                    }
+                    settleUntil = 0;
                     if (!xray.Running) ms = -1;
                 }
                 catch (Exception ex) { Log.Write("connect: " + ex.Message); }
-                if (ms <= 0 && !(tun && !string.IsNullOrEmpty(xray.LastError)))
+                // 終了するところなら、登録の控えは消さない（下の BeginInvoke で中継だけ止める）
+                if (ms <= 0 && !exiting && !(tun && !string.IsNullOrEmpty(xray.LastError)))
                 {
                     // 届かない：サーバーが無い・止まっている・IP が変わった。届く：リンクが古い・削除された・上限
                     reach = Net.TcpRtt(link.Host, link.Port, tun, 2) >= 0;
@@ -523,6 +531,7 @@ namespace RiftgateClient
                     // 届くのに断られた：このデバイスが外された・台数の制限が付いたのかもしれない。登録し直して、1 回だけつなぎ直す
                     if (reach == true && !reRegistered && (S.DeviceFor(invite.Id) != null || S.UnlimitedFor(invite.Id)))
                     {
+                        clearedId = S.DeviceFor(invite.Id)?.Id;   // 同じ ID が返ってきたら、サーバーは中継を入れ直さないので待たない
                         lock (S) { S.ClearDevice(); S.SetUnlimited(null); S.Save(); }
                         reRegistered = true;
                         Log.Write("connect refused: registering this device again");
@@ -575,6 +584,8 @@ namespace RiftgateClient
         }
 
         bool reRegistered;   // 断られたので登録し直した（続けて何度もしない）
+        long settleUntil;    // 登録した直後：この時（Stopwatch の目盛り。時計合わせでずれない）まではつながらなくても試し直す（サーバーの中継の入れ直し待ち）
+        string clearedId;    // 断られて登録し直す前の、このデバイスの ID
         bool placeIpsMissing;   // 今のつながりの国の IP の範囲が、この PC にまだ無かった（受け取れたら、つなぎ直して使う）
 
         // サーバーの一覧でデバイスを指す印（デバイスの ID の SHA-256 の先頭 12 文字。サーバーの handle と同じ）
@@ -616,7 +627,15 @@ namespace RiftgateClient
                         var k = Info.Kick(port, invite.Id, key, pick);
                         if (k == "ok") { Log.Write("register: removed an unused device"); r = Info.Activate(port, invite.Id, key) ?? r; }
                         else if (k == "recent") { error = L.T("そのデバイスは 1 日以内に使われているので外せませんでした。"); return invite; }
+                        else if (k == "busy") { error = L.T("デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。"); Log.Write("register: busy"); return invite; }
                     }
+                }
+                // 登録や削除が続いた（1 時間に 6 回まで）：理由を出す（招待の鍵のままつなぐと、ただ断られて理由が分からないため）
+                if (r.Busy)
+                {
+                    error = L.T("デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。");
+                    Log.Write("register: busy");
+                    return invite;
                 }
                 if (r.Full)
                 {
@@ -626,6 +645,10 @@ namespace RiftgateClient
                 }
                 if (r.Id == null) return invite;
                 lock (S) { S.SetDevice(invite.Id, new DeviceReg { Id = r.Id, Video = r.Video, Key = key }); S.VideoUuid = r.Video; S.Save(); }
+                // サーバーは返事をしてから中継を入れ直す（直前にも入れ直していれば最大 5 秒待つ）。そのあいだにつなぐと断られるので、少しのあいだ試し直す
+                // （断られて登録し直し、前と同じ ID が返ってきたときは、サーバーは何も変えていないので待たない）
+                if (r.Id != clearedId) settleUntil = System.Diagnostics.Stopwatch.GetTimestamp() + 15 * System.Diagnostics.Stopwatch.Frequency;
+                clearedId = null;
                 Log.Write("this device is registered");
                 return invite.WithId(r.Id);
             }

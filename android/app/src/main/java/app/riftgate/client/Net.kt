@@ -77,8 +77,9 @@ object Net {
 
     // 登録の返事
     // kind：サーバーが受け付けた種類（古いサーバーは vr を知らないので android で頼み直す）
+    // busy：登録や削除が 1 時間に 6 回を超えたので、サーバーが今は受け付けない
     data class Act(val id: String? = null, val video: String? = null, val unlimited: Boolean = false, val full: Boolean = false, val max: Int = 0,
-                   val now: Date? = null, val devices: List<Dev> = emptyList(), val kind: String = "android")
+                   val now: Date? = null, val devices: List<Dev> = emptyList(), val kind: String = "android", val busy: Boolean = false)
     // 台数がいっぱいのときに見せる、このリンクを使っているデバイス（h は一覧の印。デバイスの ID そのものは見せない）
     data class Dev(val h: String, val kind: String, val seen: Date?, val added: Date?, val idle: Boolean,
                    val ipc: String? = null,    // サーバーが送り元の IP で決めた、中国か（cn / other / null）
@@ -117,6 +118,7 @@ object Net {
                         val max = o.optInt("max", 0)
                         if (o.optBoolean("unlimited", false)) return Act(unlimited = true, max = max, kind = sent)
                         if (o.optString("error") == "full") return Act(full = true, max = max, now = utc(o.optString("now")), devices = devs(o, "devices"), kind = sent)
+                        if (o.optString("error") == "busy") return Act(busy = true, max = max, kind = sent)
                         val id = o.optString("id"); val video = o.optString("video")
                         if (runCatching { java.util.UUID.fromString(id); java.util.UUID.fromString(video) }.isSuccess) return Act(id = id, video = video, max = max, kind = sent)
                         return null
@@ -162,6 +164,7 @@ object Net {
                         val o = JSONObject(c.inputStream.bufferedReader().use { it.readText().take(1024) })
                         if (o.optBoolean("kicked", false) || o.optString("error") == "gone") return "ok"
                         if (o.optString("error") == "recent") return "recent"
+                        if (o.optString("error") == "busy") return "busy"   // 登録や削除が 1 時間に 6 回を超えた
                         return null
                     }
                 } finally { c.disconnect() }
@@ -209,18 +212,18 @@ object Net {
         }
     }
 
-    // このデバイスの登録を外す（ライセンスの「この PC の認証を外す」と同じ）。このデバイスだけが持つ鍵で頼む。外せたら true
-    fun deactivate(port: Int, invite: String, key: String): Boolean {
-        val g = runCatching { java.util.UUID.fromString(invite).toString() }.getOrNull() ?: return false
-        if (!Regex("^[0-9a-f]{16}$").matches(key)) return false
+    // このデバイスの登録を外す（ライセンスの「この PC の認証を外す」と同じ）。このデバイスだけが持つ鍵で頼む。外せたら "ok"、登録や削除が 1 時間に 6 回を超えたら "busy"、返事が無ければ null
+    fun deactivate(port: Int, invite: String, key: String): String? {
+        val g = runCatching { java.util.UUID.fromString(invite).toString() }.getOrNull() ?: return null
+        if (!Regex("^[0-9a-f]{16}$").matches(key)) return null
         try {
             val c = open(port, "http://info.riftgate/u/$g/deactivate/$key", 15000)
             c.requestMethod = "POST"
             c.doOutput = true
             c.setFixedLengthStreamingMode(0)
-            try { if (c.responseCode !in 200..299) return false } finally { c.disconnect() }
+            try { if (c.responseCode !in 200..299) return null } finally { c.disconnect() }
         } catch (e: Exception) {
-            return false
+            return null
         }
         repeat(20) {
             Thread.sleep(1500)
@@ -229,12 +232,13 @@ object Net {
                 try {
                     if (c.responseCode == 200) {
                         val o = JSONObject(c.inputStream.bufferedReader().use { it.readText().take(1024) })
-                        if (o.optBoolean("removed", false)) return true
+                        if (o.optBoolean("removed", false)) return "ok"
+                        if (o.optString("error") == "busy") return "busy"
                     }
                 } finally { c.disconnect() }
             } catch (e: Exception) { }
         }
-        return false
+        return null
     }
 
     fun usage(port: Int, uuid: String): Usage? = try {
