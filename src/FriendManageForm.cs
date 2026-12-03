@@ -7,8 +7,8 @@ using System.Windows.Forms;
 namespace Riftgate
 {
     // 友達の管理：選んだ友達について変えられることを、1 つの画面にまとめる
-    // （名前・友達に送るもの・上限・出口・家から出す許可・友達がいる国・デバイス・削除）。
-    // 何人か選んだときは、まとめてできるもの（上限・家から出す許可・友達がいる国・デバイスの数・削除）だけ押せる。
+    // （名前・友達に送るもの・上限・出口・家から出す許可・友達がいる国・デバイス・台数のお願いの許可・削除）。
+    // 何人か選んだときは、まとめてできるもの（上限・家から出す許可・友達がいる国・デバイスの数・台数のお願いの許可・削除）だけ押せる。
     // 操作そのものはメインの画面のものを呼ぶ（メインの画面の一覧で選んだままにしておく）
     class FriendManageForm : Form
     {
@@ -16,8 +16,8 @@ namespace Riftgate
         {
             public Action Rename, ShowQr, ChangeCap, Devices, MaxDevicesMany, Remove;
             public Action<Control> ExitMenu;          // 出口を変えるメニューを、このボタンの下に出す
-            public Action<Control> HomeMenu, RegionMenu;          // 家から出す許可・友達がいる国を変えるメニュー（選んだ友達全員に）
-            public Func<List<Friend>, string> HomeText, RegionText;
+            public Action<Control> HomeMenu, RegionMenu, MoreMenu;          // 家から出す許可・友達がいる国・台数のお願いの許可を変えるメニュー（選んだ友達全員に）
+            public Func<List<Friend>, string> HomeText, RegionText, MoreText;
             public Func<Friend, string> Usage, Exit;  // 今月の使用量 / 上限、出口の文
             public Func<List<Friend>, string> Names;  // 「时雨、饱包 ほか 3 人」
             public Func<bool> CanAct;                 // 作業中・確認中でなければ true
@@ -27,8 +27,8 @@ namespace Riftgate
         readonly List<Friend> fs;
         readonly Actions a;
         bool Many => fs.Count > 1;
-        readonly Label vName = new Label(), vSend = new Label(), vUsage = new Label(), vExit = new Label(), vHome = new Label(), vRegion = new Label(), vDev = new Label(), note = new Label();
-        readonly Button bRename = new Button(), bQr = new Button(), bCap = new Button(), bExit = new Button(), bHome = new Button(), bRegion = new Button(), bDev = new Button(), bRemove = new Button(), bClose = new Button();
+        readonly Label vName = new Label(), vSend = new Label(), vUsage = new Label(), vExit = new Label(), vHome = new Label(), vRegion = new Label(), vDev = new Label(), vMore = new Label(), note = new Label();
+        readonly Button bRename = new Button(), bQr = new Button(), bCap = new Button(), bExit = new Button(), bHome = new Button(), bRegion = new Button(), bDev = new Button(), bMore = new Button(), bRemove = new Button(), bClose = new Button();
 
         public FriendManageForm(List<Friend> friends, Actions a)
         {
@@ -62,12 +62,14 @@ namespace Riftgate
             Row(L.T("家から出す"), vHome, bHome, () => a.HomeMenu(bHome));
             Row(L.T("友達がいる国"), vRegion, bRegion, () => a.RegionMenu(bRegion));
             Row(L.T("デバイス"), vDev, bDev, () => { if (Many) a.MaxDevicesMany(); else a.Devices(); });
+            Row(L.T("台数のお願い"), vMore, bMore, () => a.MoreMenu(bMore));
             bRename.Text = L.T("名前を変える…");
             bQr.Text = L.T("表示する…");
             bCap.Text = L.T("上限を変える…");
             bExit.Text = L.T("出口を変える") + " ▾";
             bHome.Text = L.T("許可を変える") + " ▾";
             bRegion.Text = L.T("国を変える") + " ▾";
+            bMore.Text = L.T("許可を変える") + " ▾";
             bDev.Text = Many ? L.T("デバイスの数を変える…") : L.T("デバイス…");
             vSend.Text = L.T("リンクと QR コード");
             // 何人か選んだとき：1 人ずつしか変えられないものを書いておく
@@ -101,6 +103,7 @@ namespace Riftgate
             vExit.Text = Many ? "－" : a.Exit(fs[0]);
             vHome.Text = a.HomeText(fs);
             vRegion.Text = a.RegionText(fs);
+            vMore.Text = a.MoreText(fs);
             if (Many)
             {
                 var ms = fs.Select(Settings.MaxDevicesOf).Distinct().ToList();
@@ -115,7 +118,7 @@ namespace Riftgate
             bRename.Enabled = ok && !Many;
             bQr.Enabled = ok && !Many && a.HasServer();
             bExit.Enabled = ok && !Many && a.HasServer();
-            bCap.Enabled = bHome.Enabled = bRegion.Enabled = bDev.Enabled = bRemove.Enabled = ok;
+            bCap.Enabled = bHome.Enabled = bRegion.Enabled = bDev.Enabled = bMore.Enabled = bRemove.Enabled = ok;
             bRemove.ForeColor = Theme.Fix(Color.Firebrick);
         }
     }

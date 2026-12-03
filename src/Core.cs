@@ -83,6 +83,13 @@ namespace Riftgate
         public bool StrictInvite { get; set; }
         // 人ごとの設定（null は全体の設定に従う）
         public bool? HomeAllowed { get; set; }   // 友達が自分のアプリから「家から出す」を頼めるか
+        public bool? MoreAllowed { get; set; }   // 友達が自分のアプリから「デバイスの数を増やして」と頼めるか
+        // 友達の「デバイスの数を MoreN 台に増やして」のお願いと、その返事（wait / yes / no）。MoreT はお願いの時刻（サーバーの時刻、Unix 秒）。
+        // 友達のアプリは、この返事を使用量の表で見る。MoreNoAt は最後に断った時刻（UTC）。断ってから 1 時間は、同じ友達のお願いを自動で断る
+        public int MoreN { get; set; }
+        public string MoreSt { get; set; }
+        public long MoreT { get; set; }
+        public string MoreNoAt { get; set; }
         public string Region { get; set; }       // この友達がいる国（auto / none / JP などの国のコード。前の版の cn / other も読む）
         // 前回の確認からの平均の速さ（バイト/秒）と、その時刻。画面に出すだけなので保存しない
         [ScriptIgnore] public long Rate { get; set; }
@@ -221,6 +228,12 @@ namespace Riftgate
         // ホストがこの PC で選ぶ「家から出す」は、許可していない友達にも使える
         public bool HomeForbidden { get; set; }
         public bool HomeAllowedFor(Friend f) => f.HomeAllowed ?? !HomeForbidden;
+        // true：友達が自分のアプリから「デバイスの数を増やして」と頼める（全体の設定。最初は頼めない。人ごとの設定があればそちら）
+        public bool MoreAllowedAll { get; set; }
+        public bool MoreAllowedFor(Friend f) => f.MoreAllowed ?? MoreAllowedAll;
+        public const int MaxMoreDevices = 10;   // 頼める台数の上限（ホストが決められる数と同じ）
+        // 今このお願いを出せるか（許可されていて、制限なしでも上限でもない）
+        public bool CanAskMore(Friend f) => MoreAllowedFor(f) && MaxDevicesOf(f) > 0 && MaxDevicesOf(f) < MaxMoreDevices;
         public bool RecoveryPending { get; set; }  // 設定が壊れたので、API キーを入れたら VPS から復元する
         public string FirewallGroupId { get; set; } // Vultr のファイアウォール（22 番は家の IP からだけ）
         public bool PushPending { get; set; }       // VPS への設定の反映に失敗したので、あとでやり直す

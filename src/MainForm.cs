@@ -87,8 +87,16 @@ namespace Riftgate
             clock.Start();
             usageTimer.Tick += (s, e) => PollUsage();
             usageTimer.Start();
-            requestTimer.Tick += (s, e) => CheckRequests();
+            requestTimer.Tick += (s, e) =>
+            {
+                if (limitsAgain && !busy && !polling && S.Current != null) { limitsAgain = false; PollUsage(); }
+                // 起動したとき、答えていないお願いが残っていたら、1 回だけ知らせる（画面を開いたときに聞く）
+                if (!moreToldAtStart) { moreToldAtStart = true; foreach (var f in S.Friends.Where(x => x.MoreSt == "wait").ToList()) OnMoreAsked(f); }
+                CheckRequests();
+            };
             requestTimer.Start();
+            relay.MoreAsked += f => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => OnMoreAsked(f))); } catch (InvalidOperationException) { } };
+            Activated += (s, e) => { if (moreAsk.Count > 0) BeginInvoke((Action)AskMoreNext); };
             // 今の速さ：画面を開いている間（デバイスの一覧を開いている間も）だけ、サーバーの数字を 2 秒ごとに受け取る
             relay.LiveUpdated += () => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)UpdateSpeeds); } catch (InvalidOperationException) { } };
             liveTimer.Tick += (s, e) => relay.Live(S.Current != null && ((Visible && WindowState != FormWindowState.Minimized) || devicesOpen));
@@ -522,7 +530,8 @@ namespace Riftgate
                 ExitMenu = c => ExitMenu().Show(c, new Point(0, c.Height)),
                 HomeMenu = c => HomeAllowMenu(fs).Show(c, new Point(0, c.Height)),
                 RegionMenu = c => FriendRegionMenu(fs).Show(c, new Point(0, c.Height)),
-                HomeText = HomeAllowText, RegionText = FriendRegionText,
+                MoreMenu = c => MoreAllowMenu(fs).Show(c, new Point(0, c.Height)),
+                HomeText = HomeAllowText, RegionText = FriendRegionText, MoreText = MoreAllowText,
                 Usage = f => FmtSize(f.UsedBytes) + " / " + Gb(S.CapBytes(f)) + " GB" + (f.CapGb.HasValue ? "*" : ""),
                 Exit = ExitText,
                 Names = Names,
@@ -587,6 +596,9 @@ namespace Riftgate
             var homeOk = new ToolStripMenuItem(L.T("友達が自分で家から出すのを許可する")) { Checked = !S.HomeForbidden, Enabled = idle };
             homeOk.Click += (s, e) => SetHomeAllowedAll(S.HomeForbidden);
             m.Items.Add(homeOk);
+            var moreOk = new ToolStripMenuItem(L.T("友達がデバイスの数を増やすよう頼めるようにする")) { Checked = S.MoreAllowedAll, Enabled = idle };
+            moreOk.Click += (s, e) => SetMoreAllowedAll(!S.MoreAllowedAll);
+            m.Items.Add(moreOk);
             m.Items.Add(L.T("家から出すサイトとアプリ…"), null, (s, e) => EditHomeLists()).Enabled = idle;
             m.Items.Add(new ToolStripSeparator());
             if (S.HasApiKey)
@@ -1236,6 +1248,117 @@ namespace Riftgate
             S.HomeForbidden = !allow;
             Log.Write(L.F("友達が自分で家から出すのを「{0}」にしました（人ごとの設定がある友達は、そちらを使います）", AllowName(allow)));
             StopDisallowedHome();
+        }
+
+        // ---------- 友達の「デバイスの数を増やして」のお願い ----------
+
+        string MoreAllowText(List<Friend> fs)
+        {
+            var t = fs.Select(f => f.MoreAllowed is bool b ? AllowName(b) : L.F("全体の設定（{0}）", AllowName(S.MoreAllowedAll))).Distinct().ToList();
+            return t.Count == 1 ? t[0] : L.T("人によって違う");
+        }
+
+        ContextMenuStrip MoreAllowMenu(List<Friend> fs)
+        {
+            var m = new ContextMenuStrip { Font = UiFont };
+            bool idle = !busy && !polling;
+            void Add(string text, bool? v)
+            {
+                var it = new ToolStripMenuItem(text) { Checked = fs.All(f => f.MoreAllowed == v), Enabled = idle };
+                it.Click += (s, e) => SetMoreAllowed(fs, v);
+                m.Items.Add(it);
+            }
+            Add(L.F("全体の設定に従う（{0}）", AllowName(S.MoreAllowedAll)), null);
+            Add(L.T("許可する"), true);
+            Add(L.T("許可しない"), false);
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(L.T("許可すると、友達のアプリに「台数を増やしてもらう」が出ます。増やすかどうかは、頼まれるたびにこの PC で答えます")).Enabled = false;
+            m.Closed += (s, e) => BeginInvoke((Action)m.Dispose);
+            return m;
+        }
+
+        void SetMoreAllowed(List<Friend> fs, bool? v)
+        {
+            if (busy || polling || fs.Any(x => !S.Friends.Contains(x)) || fs.All(f => f.MoreAllowed == v)) return;
+            foreach (var f in fs) f.MoreAllowed = v;
+            Log.Write(L.F("{0} の「台数のお願い」を「{1}」にしました", Names(fs), v is bool b ? AllowName(b) : L.T("全体の設定に従う")));
+            MoreAllowChanged();
+        }
+
+        void SetMoreAllowedAll(bool allow)
+        {
+            if (busy || polling || S.MoreAllowedAll == allow) return;
+            S.MoreAllowedAll = allow;
+            Log.Write(L.F("友達がデバイスの数を増やすよう頼むのを「{0}」にしました（人ごとの設定がある友達は、そちらを使います）", AllowName(allow)));
+            MoreAllowChanged();
+        }
+
+        // 許可しなくなった友達の、まだ答えていないお願いは断る。サーバーの表（友達のアプリのボタン）は次の確認で書き直す（中継は入れ直さない）
+        void MoreAllowChanged()
+        {
+            foreach (var f in S.Friends.Where(x => !S.MoreAllowedFor(x) && x.MoreSt == "wait"))
+                relay.AnswerMore(f, f.MoreN, f.MoreT, false, hold: false);   // 許可し直したら、すぐまた頼めるように
+            S.Save();
+            RefreshUi();
+            SendLimitsSoon();
+        }
+
+        // お願いは 1 人ずつ画面で聞く。画面を閉じてトレイにいるときは知らせだけ出し、開いたときに聞く
+        readonly List<Friend> moreAsk = new List<Friend>();
+        bool moreAsking, limitsAgain, moreToldAtStart;
+        readonly Dictionary<string, DateTime> moreToldAt = new Dictionary<string, DateTime>();   // 知らせは 1 人 10 分に 1 回まで（頼み直しが続いても増えないように）
+
+        void OnMoreAsked(Friend f)
+        {
+            if (!moreAsk.Contains(f)) moreAsk.Add(f);
+            if (Visible && WindowState != FormWindowState.Minimized) { AskMoreNext(); return; }
+            if (moreToldAt.TryGetValue(f.Uuid, out var told) && DateTime.UtcNow - told < TimeSpan.FromMinutes(10)) return;
+            moreToldAt[f.Uuid] = DateTime.UtcNow;
+            tray.ShowBalloonTip(10000, "Riftgate", L.F("「{0}」がデバイスの数を増やしてほしいと頼んでいます。アイコンをダブルクリックして答えてください。", f.Name), ToolTipIcon.Info);
+        }
+
+        void AskMoreNext()
+        {
+            if (moreAsking || IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
+            // ほかの画面（デバイス・友達の管理など）を開いている間は聞かない（その画面の OK で台数が元に戻らないように）。閉じて本線の画面に戻ったときに聞く
+            foreach (Form o in Application.OpenForms)
+                if (o != this && o.Visible && o.Modal) return;
+            while (moreAsk.Count > 0)
+            {
+                var f = moreAsk[0];
+                moreAsk.RemoveAt(0);
+                if (!S.Friends.Contains(f) || f.MoreSt != "wait") continue;
+                int n = f.MoreN, cur = Settings.MaxDevicesOf(f);
+                long t = f.MoreT;
+                bool yes = true;
+                if (cur > 0 && n > cur)
+                {
+                    string when = "";
+                    try { when = DateTimeOffset.FromUnixTimeSeconds(t).LocalDateTime.ToString("M/d HH:mm"); } catch (ArgumentOutOfRangeException) { }
+                    moreAsking = true;
+                    try
+                    {
+                        yes = MessageBox.Show(this, L.F("「{0}」が、デバイスの数を {1} 台から {2} 台に増やしてほしいと頼んでいます（{3}）。", f.Name, cur, n, when) + "\n\n" +
+                            L.T("増やしますか？「いいえ」を押すと断ります。断ってから 1 時間は、同じ友達のお願いを自動で断ります。"),
+                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+                    }
+                    finally { moreAsking = false; }
+                }
+                relay.AnswerMore(f, n, t, yes);
+                if (f.MoreSt == "wait" && !moreAsk.Contains(f)) moreAsk.Add(f);   // 聞いている間に、もっと多い台数のお願いが来た
+                S.Save();
+                RefreshUi();
+                SendLimitsSoon();
+            }
+        }
+
+        // 返事と許可をサーバーの表に載せる（確認中・作業中なら、終わってから）
+        void SendLimitsSoon()
+        {
+            limitsAgain = true;
+            if (busy || polling || S.Current == null) return;
+            limitsAgain = false;
+            PollUsage();
         }
 
         // 許可しない友達の順番待ちと、今の「家から出す」を止めてから、サーバーに送る

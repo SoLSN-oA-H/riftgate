@@ -252,6 +252,10 @@ namespace RiftgateClient
         // リンクの ID は招待の鍵で、つなぐときはこのデバイス専用の ID を使う（ほかのデバイスに写しても使えないように）
         public string DeviceProtected { get; set; }
         public string UnlimitedHash { get; set; }     // 「このリンクは台数の制限なし」とサーバーが答えたリンク（ID の SHA-256）
+        // 送った「デバイスの数を増やして」のお願い（どのリンクか＝ID の SHA-256、何台、サーバーが受け取った時刻）。返事が出たら消す
+        public string MoreAskHash { get; set; }
+        public int MoreAskN { get; set; }
+        public long MoreAskT { get; set; }
 
         static string Unprotect(string s)
         {
@@ -283,6 +287,9 @@ namespace RiftgateClient
         public void ClearDevice() { var key = DeviceKey(); DeviceProtected = Protect("|||" + key); }
         static string Hash(string s) { using (var h = SHA256.Create()) return Convert.ToBase64String(h.ComputeHash(Encoding.UTF8.GetBytes(s ?? ""))); }
         public bool UnlimitedFor(string invite) => UnlimitedHash != null && UnlimitedHash == Hash(invite);
+        public bool MoreAskFor(string invite) => MoreAskHash != null && MoreAskHash == Hash(invite) && MoreAskN > 0 && MoreAskT > 0;
+        public void SetMoreAsk(string invite, int n, long t) { MoreAskHash = Hash(invite); MoreAskN = n; MoreAskT = t; }
+        public void ClearMoreAsk() { MoreAskHash = null; MoreAskN = 0; MoreAskT = 0; }
         public void SetUnlimited(string invite) => UnlimitedHash = invite == null ? null : Hash(invite);
         public long LastUsed { get; set; }            // 最後に見た今月の使用量と上限（つながらなかったときに「上限かも」と出すため）
         public long LastCap { get; set; }
@@ -546,6 +553,42 @@ namespace RiftgateClient
             ["前の版に戻します。"] = "将恢复到旧版本。",
             ["今の版："] = "当前版本：",
             ["新しい版："] = "新版本：",
+            ["台数を増やしてもらう…"] = "请朋友增加设备数…",
+            ["{0} 台に増やしてもらえました。"] = "设备数已增加到 {0} 台。",
+            ["台数の制限をなくしてもらえました。"] = "设备数的限制已取消。",
+            ["台数を増やすお願いは断られました。"] = "增加设备数的请求被拒绝了。",
+            ["{0} 台にしてほしいと頼みました。返事を待っています。"] = "已请求增加到 {0} 台，正在等待回复。",
+            ["お願いを送りました。友達が答えると、この画面とお知らせに出ます。"] = "请求已发送。朋友回复后，会显示在这个窗口和通知里。",
+            ["今は台数を増やすよう頼めません（友達が許可していません）。"] = "现在不能请求增加设备数（朋友没有允许）。",
+            ["お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。"] = "请求没有发出去。可能连不上服务器。请稍后再试。",
+            ["台数を増やしてもらう"] = "请朋友增加设备数",
+            ["このリンクで使えるデバイスを何台にしてほしいですか？（今は {0} 台）\n増やすかどうかは友達が決めます。"] = "希望这个链接能用几台设备？（现在是 {0} 台）\n是否增加由朋友决定。",
+            ["{0} 台"] = "{0} 台",
+            ["頼む"] = "发送请求",
+            ["{0} 台にしてほしいと友達に頼みました。増やしてもらえたら、もう一度「接続」を押してください。"] = "已请朋友增加到 {0} 台。增加后，请再点一次「连接」。",
+            ["Android で使う"] = "在安卓上使用",
+            ["Android のスマホやタブレットでも使えます。① アプリを入れてから、② 自分のリンクをアプリで読み取ってください。"] = "安卓手机和平板也能用。先 ① 安装应用，再 ② 用应用扫描你自己的链接。",
+            ["① アプリを入れる"] = "① 安装应用",
+            ["Android 版を受け取っています…"] = "正在获取安卓版…",
+            ["PC に保存…"] = "保存到电脑…",
+            ["保存した APK を USB ケーブルや QQ などでスマホに送り、開いて入れることもできます。"] = "也可以把保存的 APK 用数据线或 QQ 等发到手机上，打开后安装。",
+            ["② 自分のリンクを読み取る"] = "② 扫描你自己的链接",
+            ["アプリを開いて「QR コードを読み取る」を押し、この PC に出した QR コードを読み取ります。"] = "打开应用，点「扫描二维码」，扫描这台电脑上显示的二维码。",
+            ["自分のリンクの QR コードを表示…"] = "显示我的链接二维码…",
+            ["Android 版を受け取っています… {0} / {1} MB"] = "正在获取安卓版… {0} / {1} MB",
+            ["Android 版を受け取れませんでした。サーバーにつながらないか、友達の Riftgate の版が古いのかもしれません。少したってからもう一度開いてください。"] = "没能获取安卓版。可能连不上服务器，或者朋友的 Riftgate 版本太旧。请稍后再打开。",
+            ["Wi-Fi や有線のネットワークが見つからないので、QR コードでは渡せません。「PC に保存」を使ってください。"] = "找不到 Wi-Fi 或有线网络，无法用二维码传给手机。请用「保存到电脑」。",
+            ["スマホに渡す窓口を開けませんでした。「PC に保存」を使ってください。"] = "无法打开传给手机的入口。请用「保存到电脑」。",
+            ["同じ Wi-Fi につないだスマホのカメラで、この QR コードを読み取ってください。ブラウザでダウンロードが終わったら、開いて入れます。"] = "用连着同一个 Wi-Fi 的手机相机扫描这个二维码。浏览器下载完成后，打开安装。",
+            ["WeChat や QQ のスキャンでは開けません。スマホのカメラかブラウザで読み取ってください（下のアドレスをブラウザに打ち込んでも同じです）。"] = "用微信或 QQ 扫码打不开。请用手机自带的相机或浏览器扫码（也可以在浏览器里输入下面的地址）。",
+            ["Windows のファイアウォールの確認が出たら「アクセスを許可する」を押してください。この画面を閉じると、スマホからは受け取れなくなります。"] = "如果弹出 Windows 防火墙的提示，请点「允许访问」。关闭这个窗口后，手机就无法再下载了。",
+            ["exe と同じフォルダに {0} があるため、QR コードを出せません（だれかが置いた危ないファイルかもしれません）。下のアドレスをスマホのブラウザに打ち込んでください。"] = "exe 所在的文件夹里有 {0}，因此无法显示二维码（可能是别人放的危险文件）。请在手机浏览器里输入下面的地址。",
+            ["保存できませんでした："] = "无法保存：",
+            ["exe と同じフォルダに {0} があるため、QR コードを出せません（だれかが置いた危ないファイルかもしれません）。"] = "exe 所在的文件夹里有 {0}，因此无法显示二维码（可能是别人放的危险文件）。",
+            ["リンクが正しくないので、QR コードを作れません。"] = "链接不正确，无法生成二维码。",
+            ["自分のリンクの QR コード"] = "我的链接二维码",
+            ["このコードはあなた専用です。ほかの人に見せたり、写真を撮らせたりしないでください。"] = "这个码只给你一个人用。请不要给别人看或拍照。",
+            ["Android のアプリを開いて「QR コードを読み取る」を押し、この QR コードを読み取ってください。"] = "打开安卓应用，点「扫描二维码」，扫描这个二维码。",
         };
 
         static readonly Dictionary<string, string> En = new Dictionary<string, string>
@@ -671,6 +714,42 @@ namespace RiftgateClient
             ["前の版に戻します。"] = "Restoring the previous version.",
             ["今の版："] = "Current version: ",
             ["新しい版："] = "New version: ",
+            ["台数を増やしてもらう…"] = "Ask for more devices…",
+            ["{0} 台に増やしてもらえました。"] = "Your device limit was raised to {0}.",
+            ["台数の制限をなくしてもらえました。"] = "Your device limit was removed.",
+            ["台数を増やすお願いは断られました。"] = "Your request for more devices was declined.",
+            ["{0} 台にしてほしいと頼みました。返事を待っています。"] = "Asked for {0} devices. Waiting for an answer.",
+            ["お願いを送りました。友達が答えると、この画面とお知らせに出ます。"] = "Request sent. When your friend answers, it will show here and as a notification.",
+            ["今は台数を増やすよう頼めません（友達が許可していません）。"] = "You can't ask for more devices right now (your friend hasn't allowed it).",
+            ["お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。"] = "Couldn't send the request. The server may be unreachable. Please try again in a while.",
+            ["台数を増やしてもらう"] = "Ask for more devices",
+            ["このリンクで使えるデバイスを何台にしてほしいですか？（今は {0} 台）\n増やすかどうかは友達が決めます。"] = "How many devices would you like this link to allow? (Now: {0})\nYour friend decides whether to raise it.",
+            ["{0} 台"] = "{0} devices",
+            ["頼む"] = "Ask",
+            ["{0} 台にしてほしいと友達に頼みました。増やしてもらえたら、もう一度「接続」を押してください。"] = "Asked your friend for {0} devices. Once they raise it, press \"Connect\" again.",
+            ["Android で使う"] = "Use on Android",
+            ["Android のスマホやタブレットでも使えます。① アプリを入れてから、② 自分のリンクをアプリで読み取ってください。"] = "You can also use it on an Android phone or tablet. (1) Install the app, then (2) scan your own link with the app.",
+            ["① アプリを入れる"] = "(1) Install the app",
+            ["Android 版を受け取っています…"] = "Getting the Android app…",
+            ["PC に保存…"] = "Save to PC…",
+            ["保存した APK を USB ケーブルや QQ などでスマホに送り、開いて入れることもできます。"] = "You can also send the saved APK to your phone with a USB cable or a chat app, then open it to install.",
+            ["② 自分のリンクを読み取る"] = "(2) Scan your own link",
+            ["アプリを開いて「QR コードを読み取る」を押し、この PC に出した QR コードを読み取ります。"] = "Open the app, tap \"Scan QR code\" and scan the QR code shown on this PC.",
+            ["自分のリンクの QR コードを表示…"] = "Show my link as a QR code…",
+            ["Android 版を受け取っています… {0} / {1} MB"] = "Getting the Android app… {0} / {1} MB",
+            ["Android 版を受け取れませんでした。サーバーにつながらないか、友達の Riftgate の版が古いのかもしれません。少したってからもう一度開いてください。"] = "Couldn't get the Android app. The server may be unreachable, or your friend's Riftgate may be too old. Please open this again later.",
+            ["Wi-Fi や有線のネットワークが見つからないので、QR コードでは渡せません。「PC に保存」を使ってください。"] = "No Wi-Fi or wired network was found, so the app can't be passed by QR code. Use \"Save to PC\".",
+            ["スマホに渡す窓口を開けませんでした。「PC に保存」を使ってください。"] = "Couldn't open the local download point. Use \"Save to PC\".",
+            ["同じ Wi-Fi につないだスマホのカメラで、この QR コードを読み取ってください。ブラウザでダウンロードが終わったら、開いて入れます。"] = "Scan this QR code with the camera of a phone on the same Wi-Fi. When the browser has downloaded it, open it to install.",
+            ["WeChat や QQ のスキャンでは開けません。スマホのカメラかブラウザで読み取ってください（下のアドレスをブラウザに打ち込んでも同じです）。"] = "Scanning in WeChat or QQ can't open it. Use the phone's camera or browser (or type the address below into the browser).",
+            ["Windows のファイアウォールの確認が出たら「アクセスを許可する」を押してください。この画面を閉じると、スマホからは受け取れなくなります。"] = "If Windows Firewall asks, choose \"Allow access\". Once you close this window, the phone can no longer download it.",
+            ["exe と同じフォルダに {0} があるため、QR コードを出せません（だれかが置いた危ないファイルかもしれません）。下のアドレスをスマホのブラウザに打ち込んでください。"] = "{0} is in the same folder as the exe, so no QR code is shown (it may be a dangerous file someone placed). Type the address below into the phone's browser.",
+            ["保存できませんでした："] = "Couldn't save: ",
+            ["exe と同じフォルダに {0} があるため、QR コードを出せません（だれかが置いた危ないファイルかもしれません）。"] = "{0} is in the same folder as the exe, so no QR code is shown (it may be a dangerous file someone placed).",
+            ["リンクが正しくないので、QR コードを作れません。"] = "The link is not valid, so no QR code can be made.",
+            ["自分のリンクの QR コード"] = "My link as a QR code",
+            ["このコードはあなた専用です。ほかの人に見せたり、写真を撮らせたりしないでください。"] = "This code is only for you. Don't show it to others or let them take a photo of it.",
+            ["Android のアプリを開いて「QR コードを読み取る」を押し、この QR コードを読み取ってください。"] = "Open the Android app, tap \"Scan QR code\" and scan this QR code.",
         };
 
         static readonly Dictionary<string, string> Ko = new Dictionary<string, string>
@@ -796,6 +875,42 @@ namespace RiftgateClient
             ["前の版に戻します。"] = "이전 버전으로 되돌립니다.",
             ["今の版："] = "현재 버전: ",
             ["新しい版："] = "새 버전: ",
+            ["台数を増やしてもらう…"] = "기기 수 늘려 달라고 하기…",
+            ["{0} 台に増やしてもらえました。"] = "기기 수가 {0}대로 늘었습니다.",
+            ["台数の制限をなくしてもらえました。"] = "기기 수 제한이 없어졌습니다.",
+            ["台数を増やすお願いは断られました。"] = "기기 수를 늘려 달라는 요청이 거절되었습니다.",
+            ["{0} 台にしてほしいと頼みました。返事を待っています。"] = "{0}대로 늘려 달라고 요청했습니다. 답을 기다리는 중입니다.",
+            ["お願いを送りました。友達が答えると、この画面とお知らせに出ます。"] = "요청을 보냈습니다. 친구가 답하면 이 화면과 알림에 나옵니다.",
+            ["今は台数を増やすよう頼めません（友達が許可していません）。"] = "지금은 기기 수를 늘려 달라고 요청할 수 없습니다(친구가 허용하지 않음).",
+            ["お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。"] = "요청을 보내지 못했습니다. 서버에 연결되지 않는 것 같습니다. 잠시 후 다시 시도하세요.",
+            ["台数を増やしてもらう"] = "기기 수 늘려 달라고 하기",
+            ["このリンクで使えるデバイスを何台にしてほしいですか？（今は {0} 台）\n増やすかどうかは友達が決めます。"] = "이 링크로 기기를 몇 대까지 쓰고 싶나요? (지금 {0}대)\n늘릴지는 친구가 정합니다.",
+            ["{0} 台"] = "{0}대",
+            ["頼む"] = "요청",
+            ["{0} 台にしてほしいと友達に頼みました。増やしてもらえたら、もう一度「接続」を押してください。"] = "친구에게 {0}대로 늘려 달라고 요청했습니다. 늘어나면 \"연결\"을 다시 누르세요.",
+            ["Android で使う"] = "Android에서 사용",
+            ["Android のスマホやタブレットでも使えます。① アプリを入れてから、② 自分のリンクをアプリで読み取ってください。"] = "Android 휴대폰이나 태블릿에서도 쓸 수 있습니다. ① 앱을 설치한 뒤 ② 앱으로 내 링크를 스캔하세요.",
+            ["① アプリを入れる"] = "① 앱 설치",
+            ["Android 版を受け取っています…"] = "Android 앱을 받는 중…",
+            ["PC に保存…"] = "PC에 저장…",
+            ["保存した APK を USB ケーブルや QQ などでスマホに送り、開いて入れることもできます。"] = "저장한 APK를 USB 케이블이나 메신저로 휴대폰에 보내 열어서 설치할 수도 있습니다.",
+            ["② 自分のリンクを読み取る"] = "② 내 링크 스캔",
+            ["アプリを開いて「QR コードを読み取る」を押し、この PC に出した QR コードを読み取ります。"] = "앱을 열고 \"QR 코드 스캔\"을 눌러 이 PC에 나온 QR 코드를 스캔합니다.",
+            ["自分のリンクの QR コードを表示…"] = "내 링크 QR 코드 보기…",
+            ["Android 版を受け取っています… {0} / {1} MB"] = "Android 앱을 받는 중… {0} / {1} MB",
+            ["Android 版を受け取れませんでした。サーバーにつながらないか、友達の Riftgate の版が古いのかもしれません。少したってからもう一度開いてください。"] = "Android 앱을 받지 못했습니다. 서버에 연결되지 않거나 친구의 Riftgate 버전이 오래된 것 같습니다. 잠시 후 다시 여세요.",
+            ["Wi-Fi や有線のネットワークが見つからないので、QR コードでは渡せません。「PC に保存」を使ってください。"] = "Wi-Fi나 유선 네트워크를 찾지 못해 QR 코드로 넘길 수 없습니다. \"PC에 저장\"을 쓰세요.",
+            ["スマホに渡す窓口を開けませんでした。「PC に保存」を使ってください。"] = "휴대폰으로 넘기는 창구를 열지 못했습니다. \"PC에 저장\"을 쓰세요.",
+            ["同じ Wi-Fi につないだスマホのカメラで、この QR コードを読み取ってください。ブラウザでダウンロードが終わったら、開いて入れます。"] = "같은 Wi-Fi에 연결된 휴대폰 카메라로 이 QR 코드를 스캔하세요. 브라우저에서 다운로드가 끝나면 열어서 설치합니다.",
+            ["WeChat や QQ のスキャンでは開けません。スマホのカメラかブラウザで読み取ってください（下のアドレスをブラウザに打ち込んでも同じです）。"] = "WeChat이나 QQ 스캔으로는 열리지 않습니다. 휴대폰 카메라나 브라우저로 스캔하세요(아래 주소를 브라우저에 입력해도 됩니다).",
+            ["Windows のファイアウォールの確認が出たら「アクセスを許可する」を押してください。この画面を閉じると、スマホからは受け取れなくなります。"] = "Windows 방화벽 확인이 나오면 \"액세스 허용\"을 누르세요. 이 창을 닫으면 휴대폰에서 더 이상 받을 수 없습니다.",
+            ["exe と同じフォルダに {0} があるため、QR コードを出せません（だれかが置いた危ないファイルかもしれません）。下のアドレスをスマホのブラウザに打ち込んでください。"] = "exe와 같은 폴더에 {0}이(가) 있어서 QR 코드를 보여 줄 수 없습니다(누군가 둔 위험한 파일일 수 있습니다). 아래 주소를 휴대폰 브라우저에 입력하세요.",
+            ["保存できませんでした："] = "저장하지 못했습니다: ",
+            ["exe と同じフォルダに {0} があるため、QR コードを出せません（だれかが置いた危ないファイルかもしれません）。"] = "exe와 같은 폴더에 {0}이(가) 있어서 QR 코드를 보여 줄 수 없습니다(누군가 둔 위험한 파일일 수 있습니다).",
+            ["リンクが正しくないので、QR コードを作れません。"] = "링크가 올바르지 않아 QR 코드를 만들 수 없습니다.",
+            ["自分のリンクの QR コード"] = "내 링크 QR 코드",
+            ["このコードはあなた専用です。ほかの人に見せたり、写真を撮らせたりしないでください。"] = "이 코드는 나만 쓰는 것입니다. 다른 사람에게 보여 주거나 사진을 찍게 하지 마세요.",
+            ["Android のアプリを開いて「QR コードを読み取る」を押し、この QR コードを読み取ってください。"] = "Android 앱을 열고 \"QR 코드 스캔\"을 눌러 이 QR 코드를 스캔하세요.",
         };
 
         // 表示する言語："ja"（日本語。キーそのもの）・"zh"・"en"・"ko"
@@ -826,8 +941,8 @@ namespace RiftgateClient
     static class LinkCrypt
     {
         public const string Scheme = "riftgate://";
-        static readonly byte[] EncKey = { 0x1F, 0x4D, 0xD7, 0xD9, 0x87, 0xB7, 0x4D, 0x87, 0xE9, 0xED, 0xFA, 0x66, 0xC7, 0xA8, 0x1D, 0xD0, 0xA3, 0x66, 0x24, 0x0C, 0x24, 0xF7, 0x90, 0xFA, 0xCC, 0x03, 0x40, 0x6F, 0x5F, 0x72, 0xB7, 0xCC };
-        static readonly byte[] MacKey = { 0x2D, 0x8A, 0x8B, 0x30, 0x11, 0x1F, 0x1F, 0x39, 0xFD, 0x23, 0xE9, 0x30, 0xDC, 0x63, 0x8A, 0x13, 0xD9, 0x13, 0x83, 0x2C, 0x10, 0x2A, 0x11, 0x15, 0x28, 0x4F, 0x28, 0xF0, 0xA3, 0xEB, 0x88, 0x82 };
+        internal static readonly byte[] EncKey = { 0x1F, 0x4D, 0xD7, 0xD9, 0x87, 0xB7, 0x4D, 0x87, 0xE9, 0xED, 0xFA, 0x66, 0xC7, 0xA8, 0x1D, 0xD0, 0xA3, 0x66, 0x24, 0x0C, 0x24, 0xF7, 0x90, 0xFA, 0xCC, 0x03, 0x40, 0x6F, 0x5F, 0x72, 0xB7, 0xCC };
+        internal static readonly byte[] MacKey = { 0x2D, 0x8A, 0x8B, 0x30, 0x11, 0x1F, 0x1F, 0x39, 0xFD, 0x23, 0xE9, 0x30, 0xDC, 0x63, 0x8A, 0x13, 0xD9, 0x13, 0x83, 0x2C, 0x10, 0x2A, 0x11, 0x15, 0x28, 0x4F, 0x28, 0xF0, 0xA3, 0xEB, 0x88, 0x82 };
 
         // 文章の中から riftgate://… を探して元のリンクに戻す。無い・壊れているときは null
         public static string Decode(string text)
@@ -873,6 +988,7 @@ namespace RiftgateClient
     class ActResult
     {
         public string Id, Video; public bool Unlimited, Full; public int Max;
+        public bool MoreOk;                                       // 台数がいっぱいのとき：台数を増やすよう頼める（ホストが許可している）
         public bool Busy;                                         // 登録や削除が 1 時間に 6 回を超えたので、サーバーが今は受け付けない
         public DateTime? Now;                                     // サーバーの今の時刻（「何日前」をサーバーの時計で数える）
         public List<DevInfo> Devices = new List<DevInfo>();       // 台数がいっぱいのとき：このリンクを使っているデバイス
@@ -965,7 +1081,7 @@ namespace RiftgateClient
         public static string Dir => Admin.IsElevated ? Paths.SecureBin : Paths.Bin;
         public static string Exe => Path.Combine(Dir, "xray.exe");
         public const int PreferredHttpPort = 10870;  // Windows のプロキシ設定に入れる（空いていなければ別の空きポート）
-        const string TunName = "Riftgate";
+        internal const string TunName = "Riftgate";
         const string TunGateway = "198.18.0.1/30";    // 仮想ネットワークカードのアドレス（家の LAN とぶつかりにくい範囲）
         const string TunDns = "198.18.0.2";           // Windows の DNS をここに向け、Xray が中継の先で名前解決する
         const string TunGateway6 = "fdfe:dcba:9876::1/126";   // IPv6 も TUN に入れて止めるためのアドレス
@@ -1765,6 +1881,8 @@ namespace RiftgateClient
         public List<DevInfo> Devices;        // このリンクを使っているデバイス（古いサーバーなら null）
         public string Region;              // ホストが決めた「友達がいる国」（auto / none / 国のコード。古いサーバーの cn / other は CN / none に。無ければ null）
         public bool HomeOk = true;         // 自分で「家の回線を使う」を頼めるか（ホストが決める。古いサーバーなら true）
+        public bool MoreOk;                // デバイスの数を増やすよう頼めるか（ホストが決める。古いサーバーなら false）
+        public int MoreN; public string MoreSt; public long MoreT;   // 台数のお願いへのホストの返事（n 台・wait / yes / no・お願いの時刻）。無ければ MoreSt は null
         public List<string> Sites, Apps;   // 家から出すサイトとアプリ（ホストが決めたもの。古いサーバーなら null）   // すべて UTC。Home：ゲームの動画を家から出す期限、Host：ホストの PC が最後に動いていた時刻、Now：サーバーの時刻
         public readonly DateTime Fetched = DateTime.UtcNow;
         // 今のサーバーの時刻（読んだときのサーバーの時刻 + それからたった時間。PC の時計がずれていても残り時間が合うように）
@@ -1773,6 +1891,7 @@ namespace RiftgateClient
         public bool HostOn => Host is DateTime h && Now is DateTime n && n - h < TimeSpan.FromMinutes(6);
     }
     class UpdateInfo { public Version Version; public string Sha; public long Size; }
+    class AndroidInfo { public int Code; public string Name, Sha; public long Size; }   // サーバーに置いてある Android 版（署名を確かめたもの）
 
     static class Info
     {
@@ -1834,6 +1953,7 @@ namespace RiftgateClient
                 if (o.TryGetValue("error", out var e) && e as string == "full")
                 {
                     r.Full = true;
+                    r.MoreOk = o.TryGetValue("more_ok", out var mo) && mo is bool mb && mb;
                     r.Now = When(o, "now");
                     r.Devices = Devs(o, "devices");
                     return r;
@@ -1980,6 +2100,12 @@ namespace RiftgateClient
             if (o.TryGetValue("updated", out var u) && DateTime.TryParse(u as string, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t))
                 upd = t.ToLocalTime();
             var video = o.TryGetValue("video", out var vv) && Guid.TryParse(vv as string, out var vg) && vg != g ? vg.ToString() : null;
+            int moreN = 0; string moreSt = null; long moreT = 0;
+            if (o.TryGetValue("more", out var mr) && mr is Dictionary<string, object> mrd && mrd.TryGetValue("st", out var st) && (st as string == "wait" || st as string == "yes" || st as string == "no"))
+            {
+                moreN = (int)Math.Min(10, Num(mrd, "n")); moreT = Num(mrd, "t");
+                if (moreN > 0 && moreT > 0) moreSt = (string)st;
+            }
             string moveLink = null, moveSig = null;
             if (o.TryGetValue("move", out var mv) && mv is Dictionary<string, object> md)
             {
@@ -1993,6 +2119,7 @@ namespace RiftgateClient
                                    Region = o.TryGetValue("place", out var pl) && (pl as string == "auto" || pl as string == "none" || Place.IsCode(pl as string)) ? (string)pl
                                           : o.TryGetValue("region", out var rg) && (rg as string == "auto" || rg as string == "cn" || rg as string == "other") ? ((string)rg == "cn" ? "CN" : (string)rg == "other" ? "none" : "auto") : null,
                                    HomeOk = !(o.TryGetValue("home_ok", out var ho) && ho is bool hb && !hb),
+                                   MoreOk = o.TryGetValue("more_ok", out var mok) && mok is bool mokb && mokb, MoreN = moreN, MoreSt = moreSt, MoreT = moreT,
                                    Max = o.ContainsKey("max") ? (int)Math.Min(100, Num(o, "max")) : -1, Devices = o.ContainsKey("list") ? Devs(o, "list") : null };
         }
 
@@ -2008,6 +2135,48 @@ namespace RiftgateClient
         static DateTime? Utc(Dictionary<string, object> o, string k) =>
             o.TryGetValue(k, out var v) && v is string s && s.Length > 0 &&
             DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : (DateTime?)null;
+
+        // ホストに「デバイスの数を n 台に増やして」と頼む。サーバーはお願いを置くだけで、決めるのはホスト（毎回ホストの PC で答える）。
+        // 受け取られたらサーバーの時刻（返事を見分ける印）、許可されていない・今より多くないなら -1、届かない・古いサーバーなら 0
+        public static long AskMore(int port, string invite, int n)
+        {
+            if (!Guid.TryParse(invite, out var g) || n < 2 || n > 10) return 0;
+            try
+            {
+                var req = Req(port, "/u/" + g + "/more/" + n, 15000);
+                req.Method = "POST";
+                req.ContentLength = 0;
+                using (var res = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
+                {
+                    var buf = new char[256];
+                    int k = r.ReadBlock(buf, 0, buf.Length);
+                    var o = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(new string(buf, 0, k));
+                    long t = Num(o, "t");
+                    return res.StatusCode == HttpStatusCode.Accepted && t > 0 ? t : 0;
+                }
+            }
+            catch (WebException ex) when (ex.Response is HttpWebResponse hr && hr.StatusCode == HttpStatusCode.Forbidden) { ex.Response.Dispose(); return -1; }
+            catch (Exception ex) { Log.Write("more: " + ex.Message); return 0; }
+        }
+
+        // 送ったお願いの返事：「yes」（増えた）・「no」（断られた）・「wait」（まだ）・「gone」（同じリンクの別のデバイスが後から頼み、
+        // このお願いはサーバーで置き換わった。返事はもう来ない）。お願いしていなければ null。
+        // 返事を見分けるのはお願いの時刻（同じ時刻の返事だけ使う）。台数が頼んだ数以上になっていれば、返事が無くても「yes」
+        public static string MoreAnswer(Settings s, string invite, UsageInfo u)
+        {
+            if (!s.MoreAskFor(invite)) return null;
+            if (u == null) return "wait";
+            if (u.Max == 0 || u.Max >= s.MoreAskN) return "yes";
+            if (u.MoreT == s.MoreAskT && u.MoreSt == "yes") return "yes";
+            if (u.MoreT == s.MoreAskT && u.MoreSt == "no") return "no";
+            if (u.MoreSt != null && u.MoreT > s.MoreAskT) return "gone";
+            return "wait";
+        }
+
+        // 「増えた」の知らせの文（制限なしにしてもらえたときは、そう言う）
+        public static string MoreYesText(int n, UsageInfo u) =>
+            u != null && u.Max == 0 ? L.T("台数の制限をなくしてもらえました。") : string.Format(L.T("{0} 台に増やしてもらえました。"), n);
 
         // 自分の出口を変えてもらう（minutes = 0 でふつうに戻す）。サーバーはお願いを置くだけで、実際に変えるのはホストの PC
         public static bool SetExit(int port, string uuid, int minutes)
@@ -2053,6 +2222,71 @@ namespace RiftgateClient
             }
             catch (Exception ex) { Log.Write("update: signature check failed: " + ex.Message); return null; }
             return new UpdateInfo { Version = Norm(ver), Sha = sha, Size = size };
+        }
+
+        // サーバーに置いてある Android 版（ホストの PC の鍵 rk で署名を確かめたもの）。無い・古いサーバー・確かめられないときは null。
+        // 署名の決まりは Android のアプリの「アップデート」と同じ（"riftgate-android-update\n版の番号\n版\nSHA-256\n大きさ"）
+        public static AndroidInfo AndroidLatest(int port, string rk)
+        {
+            if (rk == null) return null;
+            var o = GetJson(port, "/client/android.json");
+            if (o == null) return null;
+            long code = Num(o, "code"), size = Num(o, "size");
+            var name = o.TryGetValue("name", out var n) ? n as string : null;
+            var sha = o.TryGetValue("sha256", out var s) ? s as string : null;
+            var sig = o.TryGetValue("sig", out var g) ? g as string : null;
+            if (code < 1 || code > int.MaxValue || name == null || !System.Text.RegularExpressions.Regex.IsMatch(name, @"^\d{1,5}(\.\d{1,5}){1,3}$") ||
+                sha == null || !System.Text.RegularExpressions.Regex.IsMatch(sha, "^[0-9a-f]{64}$") || size <= 0 || size > MaxApkSize ||
+                sig == null || !System.Text.RegularExpressions.Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$")) return null;
+            try
+            {
+                var msg = Encoding.UTF8.GetBytes("riftgate-android-update\n" + code + "\n" + name + "\n" + sha + "\n" + size);
+                using (var key = CngKey.Import(FromB64Url(rk), CngKeyBlobFormat.EccPublicBlob))
+                using (var ec = new ECDsaCng(key) { HashAlgorithm = CngAlgorithm.Sha256 })
+                    if (!ec.VerifyData(msg, FromB64Url(sig))) { Log.Write("android: bad signature"); return null; }
+            }
+            catch (Exception ex) { Log.Write("android: signature check failed: " + ex.Message); return null; }
+            return new AndroidInfo { Code = (int)code, Name = name, Sha = sha, Size = size };
+        }
+
+        const long MaxApkSize = 200L * 1024 * 1024;   // Android のアプリの「アップデート」と同じ上限
+        public static string ApkFile(AndroidInfo a) => Path.Combine(Paths.Data, "android", "Riftgate-android-" + a.Name + ".apk");
+
+        // Android 版を中継を通して受け取り、大きさと SHA-256 を確かめてから置く（前に受け取ったものが同じなら、受け取り直さない）。
+        // progress(受け取ったバイト数)。置いた場所を返す。だめなら null
+        public static string DownloadApk(int port, AndroidInfo a, Action<long> progress, Func<bool> cancelled)
+        {
+            var path = ApkFile(a);
+            try
+            {
+                if (File.Exists(path) && new FileInfo(path).Length == a.Size && FileSha(path) == a.Sha) return path;
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                // 古い版は消す（同じフォルダには、Riftgate が置いた APK しか無い）
+                foreach (var old in Directory.GetFiles(Path.GetDirectoryName(path), "Riftgate-android-*.apk*"))
+                    try { File.Delete(old); } catch { }
+                var tmp = path + ".part";
+                using (var res = Req(port, "/client/Riftgate.apk", 30000).GetResponse())
+                using (var st = res.GetResponseStream())
+                using (var f = File.Create(tmp))
+                {
+                    var buf = new byte[65536];
+                    long total = 0;
+                    int k;
+                    while ((k = st.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        if (cancelled()) throw new OperationCanceledException();
+                        total += k;
+                        if (total > a.Size) throw new Exception("too large");
+                        f.Write(buf, 0, k);
+                        progress(total);
+                    }
+                }
+                if (new FileInfo(tmp).Length != a.Size || FileSha(tmp) != a.Sha) { File.Delete(tmp); throw new Exception("checksum mismatch"); }
+                File.Move(tmp, path);
+                return path;
+            }
+            catch (OperationCanceledException) { try { File.Delete(path + ".part"); } catch { } return null; }
+            catch (Exception ex) { Log.Write("android: " + ex.Message); try { File.Delete(path + ".part"); } catch { } return null; }
         }
 
         // ホストが IP を変えたとき、古いサーバーに置いていく新しいリンク。ホストの PC の鍵（rk）で署名を確かめ、

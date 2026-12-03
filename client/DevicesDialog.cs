@@ -17,14 +17,15 @@ namespace RiftgateClient
         readonly VlessLink link;
         readonly Func<int> livePort;      // つないでいれば、その中継の入口のポート（つないでいなければ 0）
         readonly Action selfRemoved;      // このデバイスの登録を外せたとき（呼び出し側で切断・控えを消す）
-        readonly Label head = new Label(), note = new Label();
+        readonly Label head = new Label(), note = new Label(), moreNote = new Label();
         readonly ListBox list = new ListBox { IntegralHeight = false };
-        readonly Button remove = new Button(), close = new Button { DialogResult = DialogResult.Cancel };
+        readonly Button remove = new Button(), more = new Button(), close = new Button { DialogResult = DialogResult.Cancel };
         List<DevInfo> devs = new List<DevInfo>();
         DateTime now = DateTime.UtcNow;
         XrayProcess temp;
         int port;
         bool working;
+        UsageInfo last;   // 最後に読んだ使用量（台数のお願いのボタンに使う）
 
         public DevicesDialog(Settings s, VlessLink link, Func<int> livePort, Action selfRemoved)
         {
@@ -37,7 +38,7 @@ namespace RiftgateClient
             StartPosition = FormStartPosition.CenterParent;
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96f, 96f);
-            ClientSize = new Size(480, 330);
+            ClientSize = new Size(480, 360);
             head.SetBounds(14, 12, 452, 24);
             head.Text = L.T("読み込んでいます…");
             list.SetBounds(14, 40, 452, 150);
@@ -45,19 +46,28 @@ namespace RiftgateClient
             note.ForeColor = Color.DimGray;
             note.Font = new Font(L.FontName, 9f);
             note.Text = L.T("このデバイスはいつでも外せます。ほかのデバイスは、最後に使ってから 1 日たったものだけ外せます（なくしたデバイスなど）。");
-            note.SetBounds(14, 196, 452, 60);
+            note.SetBounds(14, 196, 452, 50);
+            // 台数を増やしてもらう（ホストが許可したときだけ出す。決めるのはホスト）
+            more.Text = L.T("台数を増やしてもらう…");
+            more.SetBounds(14, 252, 230, 32);
+            more.Visible = false;
+            moreNote.UseCompatibleTextRendering = true;
+            moreNote.ForeColor = Color.DimGray;
+            moreNote.Font = new Font(L.FontName, 9f);
+            moreNote.SetBounds(252, 248, 214, 42);
             remove.Text = L.T("選んだデバイスの登録を外す");
-            remove.SetBounds(14, 280, 300, 34);
+            remove.SetBounds(14, 310, 300, 34);
             remove.Enabled = false;
             close.Text = L.T("閉じる");
-            close.SetBounds(366, 280, 100, 34);
-            Controls.AddRange(new Control[] { head, list, note, remove, close });
+            close.SetBounds(366, 310, 100, 34);
+            Controls.AddRange(new Control[] { head, list, note, more, moreNote, remove, close });
             CancelButton = close;
             Theme.Use(this);
             list.SelectedIndexChanged += (o, e) => UpdateButtons();
             remove.Click += (o, e) => RemoveSelected();
+            more.Click += (o, e) => AskMore();
             Shown += (o, e) => Reload(null);
-            FormClosed += (o, e) => { try { temp?.Stop(); } catch { } };
+            FormClosed += (o, e) => { closed = true; try { temp?.Stop(); } catch { } };
         }
 
         string Mine
@@ -73,8 +83,11 @@ namespace RiftgateClient
 
         bool CanRemove(DevInfo d) => d.H == Mine || d.Idle;
 
-        void UpdateButtons() =>
+        void UpdateButtons()
+        {
             remove.Enabled = !working && list.SelectedIndex >= 0 && list.SelectedIndex < devs.Count && CanRemove(devs[list.SelectedIndex]);
+            more.Enabled = !working;   // 返事を待っている間も頼み直せる（お願いが届かずに消えたときに、待ち続けないように）
+        }
 
         // サーバーと話すための入口：つないでいればその中継、無ければ一時的に中継を動かす
         int Port()
@@ -88,6 +101,15 @@ namespace RiftgateClient
             return temp.Running && !Net.PortFree(port) ? port : 0;
         }
 
+        volatile bool closed;
+        // 別のスレッドの仕事の終わり：画面をもう閉じていれば、その間に動かした一時的な中継を止めて true
+        bool Gone()
+        {
+            if (!closed && !IsDisposed) return false;
+            try { temp?.Stop(); } catch { }
+            return true;
+        }
+
         // 一覧を読み直す（message があれば、読んだあとに出す）
         void Reload(string message)
         {
@@ -97,7 +119,7 @@ namespace RiftgateClient
                 UsageInfo u = null;
                 try { int p = Port(); if (p > 0) u = Info.Usage(p, link.Id); }
                 catch (Exception ex) { Log.Write("devices: " + ex.Message); }
-                if (IsDisposed) return;
+                if (Gone()) return;
                 BeginInvoke((Action)(() =>
                 {
                     working = false;
@@ -109,6 +131,8 @@ namespace RiftgateClient
 
         void Fill(UsageInfo u)
         {
+            last = u;
+            FillMore(u);
             list.BeginUpdate();
             list.Items.Clear();
             if (u?.Devices == null)
@@ -129,6 +153,75 @@ namespace RiftgateClient
             }
             list.EndUpdate();
             UpdateButtons();
+        }
+
+        // 台数のお願い：ボタン（許可されていて、上限が 10 台未満のときだけ）と、送ったお願いの返事
+        void FillMore(UsageInfo u)
+        {
+            more.Visible = u != null && u.MoreOk && u.Max > 0 && u.Max < 10;
+            var ans = Info.MoreAnswer(S, link.Id, u);
+            int n = S.MoreAskN;
+            if (ans == "yes" || ans == "no" || ans == "gone") { lock (S) { S.ClearMoreAsk(); S.Save(); } }   // 返事を見せたら消す（同じ知らせを 2 回出さない）
+            moreNote.Text = ans == "yes" ? Info.MoreYesText(n, u)
+                          : ans == "no" ? L.T("台数を増やすお願いは断られました。")
+                          : ans == "wait" ? string.Format(L.T("{0} 台にしてほしいと頼みました。返事を待っています。"), n)
+                          : "";
+            moreNote.Visible = moreNote.Text.Length > 0;
+        }
+
+        void AskMore()
+        {
+            if (last == null || last.Max <= 0 || last.Max >= 10) return;
+            int n = AskCount(this, last.Max);
+            if (n <= 0) return;
+            working = true; UpdateButtons();
+            Task.Run(() =>
+            {
+                long t = 0;
+                try { int p = Port(); if (p > 0) t = Info.AskMore(p, link.Id, n); }
+                catch (Exception ex) { Log.Write("devices: " + ex.Message); }
+                if (t > 0) lock (S) { S.SetMoreAsk(link.Id, n, t); S.Save(); }
+                if (Gone()) return;
+                BeginInvoke((Action)(() =>
+                {
+                    working = false;
+                    Reload(t > 0 ? L.T("お願いを送りました。友達が答えると、この画面とお知らせに出ます。") :
+                           t < 0 ? L.T("今は台数を増やすよう頼めません（友達が許可していません）。") :
+                                   L.T("お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。"));
+                }));
+            });
+        }
+
+        // 何台にしてほしいかを選んでもらう（今より多く、10 台まで）。選ばなければ 0
+        public static int AskCount(IWin32Window owner, int cur)
+        {
+            using (var f = new Form())
+            {
+                f.Text = L.T("台数を増やしてもらう");
+                f.Font = new Font(L.FontName, 10f);
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.MaximizeBox = f.MinimizeBox = false;
+                f.ShowInTaskbar = false;
+                f.StartPosition = FormStartPosition.CenterParent;
+                f.AutoScaleMode = AutoScaleMode.Dpi;
+                f.AutoScaleDimensions = new SizeF(96f, 96f);
+                f.ClientSize = new Size(400, 196);
+                var msg = new Label { Text = string.Format(L.T("このリンクで使えるデバイスを何台にしてほしいですか？（今は {0} 台）\n増やすかどうかは友達が決めます。"), cur), UseCompatibleTextRendering = true };
+                msg.SetBounds(14, 12, 372, 66);
+                var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+                box.SetBounds(14, 86, 120, 28);
+                for (int i = cur + 1; i <= 10; i++) box.Items.Add(string.Format(L.T("{0} 台"), i));
+                if (box.Items.Count == 0) return 0;
+                box.SelectedIndex = 0;
+                var ok = new Button { Text = L.T("頼む"), DialogResult = DialogResult.OK };
+                ok.SetBounds(166, 146, 110, 34);
+                var cancel = new Button { Text = L.T("キャンセル"), DialogResult = DialogResult.Cancel };
+                cancel.SetBounds(286, 146, 100, 34);
+                f.Controls.AddRange(new Control[] { msg, box, ok, cancel });
+                f.AcceptButton = ok; f.CancelButton = cancel;
+                Theme.Use(f);
+                return f.ShowDialog(owner) == DialogResult.OK && box.SelectedIndex >= 0 ? cur + 1 + box.SelectedIndex : 0;
+            }
         }
 
         string Ago(DateTime? t)
@@ -163,7 +256,7 @@ namespace RiftgateClient
                         result = self ? Info.Deactivate(p, link.Id, dev.Key) : Info.Kick(p, link.Id, key, d.H);
                 }
                 catch (Exception ex) { Log.Write("devices: " + ex.Message); }
-                if (IsDisposed) return;
+                if (Gone()) return;
                 BeginInvoke((Action)(() =>
                 {
                     working = false;

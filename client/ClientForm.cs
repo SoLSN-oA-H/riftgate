@@ -37,7 +37,7 @@ namespace RiftgateClient
         readonly LinkLabel lnkCopy = new LinkLabel();
         string speedText;   // 最後の速度テストの結果（コピー用）
         bool testing;
-        readonly LinkLabel lnkChange = new LinkLabel(), lnkLog = new LinkLabel(), lnkDevices = new LinkLabel();
+        readonly LinkLabel lnkChange = new LinkLabel(), lnkLog = new LinkLabel(), lnkDevices = new LinkLabel(), lnkAndroid = new LinkLabel();
         readonly ComboBox cboLang = new ComboBox();   // 表示の言語（日本語・中文・English・한국어）
         readonly CheckBox chkAuto = new CheckBox(), chkTun = new CheckBox();
         readonly Timer watch = new Timer { Interval = 5000 };
@@ -123,8 +123,12 @@ namespace RiftgateClient
             lblLive.ForeColor = Color.DimGray;
             lnkChange.SetBounds(20, 180, 125, 24);
             // デバイスを管理（このリンクを使っているデバイスの一覧・登録を外す）
-            lnkDevices.SetBounds(150, 180, 148, 24);
+            lnkDevices.SetBounds(150, 180, 136, 24);
             lnkDevices.LinkClicked += (o, e) => ManageDevices();
+            // Android で使う（Android 版をスマホに渡す・自分のリンクの QR コード）
+            lnkAndroid.SetBounds(288, 180, 132, 24);   // 韓国語の「Android에서 사용」(119 px) に余裕を
+            lnkAndroid.TextAlign = ContentAlignment.TopRight;
+            lnkAndroid.LinkClicked += (o, e) => UseOnAndroid();
             lnkChange.LinkClicked += (o, e) =>
             {
                 if (busy || updating || state == "checking" || state == "updating") return;
@@ -134,12 +138,11 @@ namespace RiftgateClient
             };
 
             // 速度テスト（つないでいるときだけ）
-            btnSpeed.SetBounds(20, 212, 120, 34);
+            btnSpeed.SetBounds(20, 210, 120, 31);
             btnSpeed.Click += (o, e) => SpeedTest();
             lblSpeed.SetBounds(150, 208, 270, 44);
             lblSpeed.UseCompatibleTextRendering = true;
-            lnkCopy.SetBounds(300, 180, 120, 24);
-            lnkCopy.TextAlign = ContentAlignment.TopRight;
+            lnkCopy.SetBounds(20, 243, 125, 18);   // 速度テストのボタンの下（右上は「Android で使う」）
             lnkCopy.LinkClicked += (o, e) =>
             {
                 if (speedText == null) return;
@@ -241,7 +244,7 @@ namespace RiftgateClient
                 catch { }
             };
 
-            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lblLive, lnkChange, lnkDevices, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
+            Controls.AddRange(new Control[] { lblStatus, lblDetail, lblLinkHelp, txtLink, btnSaveLink, lblNode, lblUsage, lblLive, lnkChange, lnkDevices, lnkAndroid, btnSpeed, lblSpeed, lnkCopy, btnConnect, lnkExit, chkTun, chkAuto, cboLang, lnkUpdate, lnkLog });
 
             // つないでいる間は 1 分ごとに使用量（とサーバーの引っ越し先）を読み、1 時間ごとに新しい版を確かめる
             infoTimer.Tick += (o, e) => { if (connected && !busy) RefreshInfo(++infoTicks % 60 == 0); };
@@ -272,12 +275,14 @@ namespace RiftgateClient
             btnSaveLink.Text = L.T("保存");
             lnkChange.Text = L.T("リンクを変える");
             lnkDevices.Text = L.T("デバイスを管理");
+            lnkAndroid.Text = L.T("Android で使う");
             chkAuto.Text = L.T("Windows の起動時に自動で接続");
             chkTun.Text = L.T("全部のアプリを通す（ゲーム内の動画も。要管理者）");
             lnkLog.Text = L.T("ログ");
             btnSpeed.Text = L.T("速度テスト");
             lnkCopy.Text = L.T("結果をコピー");
             lblSpeed.Font = new Font(L.FontName, 9f);
+            lnkCopy.Font = new Font(L.FontName, 9f);   // 速度テストのボタンの下の狭い所に収まるように
             lnkExit.Font = new Font(L.FontName, 9f);   // 長い状態の文も 1 行に収まるように
             cboLang.Font = new Font("Segoe UI", 9.5f);   // 言語の名前は、どの言語でも同じ字体で出す
             var menu = new ContextMenuStrip();
@@ -285,11 +290,12 @@ namespace RiftgateClient
             var back = menu.Items.Add(L.T("前の版に戻す"), null, (o, e) => Rollback());
             // デバイスを管理（このリンクを使っているデバイスの一覧・登録を外す）
             var devs = menu.Items.Add(L.T("デバイスを管理…"), null, (o, e) => ManageDevices());
+            var droid = menu.Items.Add(L.T("Android で使う") + "…", null, (o, e) => UseOnAndroid());
             menu.Opening += (o, e) =>
             {
                 back.Visible = !Admin.IsElevated && File.Exists(Info.PrevFile);
-                devs.Visible = VlessLink.Parse(S.Link) != null;
-                devs.Enabled = !busy && state != "checking" && state != "updating";
+                devs.Visible = droid.Visible = VlessLink.Parse(S.Link) != null;
+                devs.Enabled = droid.Enabled = !busy && state != "checking" && state != "updating" && !ModalOpen;   // 開いている画面を 2 つ目に開かない
             };
             menu.Items.Add(L.T("終了"), null, (o, e) => ExitApp());
             tray.ContextMenuStrip = menu;
@@ -300,8 +306,8 @@ namespace RiftgateClient
             var link = VlessLink.Parse(S.Link);
             bool hasLink = link != null;
             lblLinkHelp.Visible = txtLink.Visible = btnSaveLink.Visible = !hasLink;
-            lblNode.Visible = lnkChange.Visible = lnkDevices.Visible = hasLink;
-            lnkDevices.Enabled = !busy && state != "checking" && state != "updating";
+            lblNode.Visible = lnkChange.Visible = lnkDevices.Visible = lnkAndroid.Visible = hasLink;
+            lnkDevices.Enabled = lnkAndroid.Enabled = !busy && state != "checking" && state != "updating";
             lblUsage.Visible = hasLink && usage != null;
             if (usage != null)
                 lblUsage.Text = L.T("今月の使用量：") + FmtSize(usage.Used) + " / " + FmtSize(usage.Cap) +
@@ -622,7 +628,23 @@ namespace RiftgateClient
                     // このリンクを使っているデバイスを見せ、使わなくなったデバイス（1 日使っていないもの）を選んで外してもらう
                     var full = r;
                     var pick = (string)Invoke((Func<string>)(() => PickDeviceToRemove(full)));
-                    if (pick != null)
+                    // 台数を増やしてもらう：何台にしてほしいかを選び、ホストに頼む（決めるのはホスト。返事は「デバイスを管理」とお知らせに出る）。
+                    // 選ばなければ、ふつうの「台数がいっぱい」を出す
+                    int n = pick == MorePick ? (int)Invoke((Func<int>)(() => DevicesDialog.AskCount(this, full.Max))) : 0;
+                    if (n > 0)
+                    {
+                        long t = Info.AskMore(port, invite.Id, n);
+                        if (t > 0)
+                        {
+                            lock (S) { S.SetMoreAsk(invite.Id, n, t); S.Save(); }
+                            error = string.Format(L.T("{0} 台にしてほしいと友達に頼みました。増やしてもらえたら、もう一度「接続」を押してください。"), n);
+                        }
+                        else error = t < 0 ? L.T("今は台数を増やすよう頼めません（友達が許可していません）。")
+                                           : L.T("お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。");
+                        Log.Write("register: asked for more devices (" + (t > 0 ? "sent" : t < 0 ? "forbidden" : "failed") + ")");
+                        return invite;
+                    }
+                    if (pick != null && pick != MorePick)
                     {
                         var k = Info.Kick(port, invite.Id, key, pick);
                         if (k == "ok") { Log.Write("register: removed an unused device"); r = Info.Activate(port, invite.Id, key) ?? r; }
@@ -655,11 +677,14 @@ namespace RiftgateClient
             finally { temp?.Stop(); }
         }
 
+        // ほかの画面（デバイスを管理・Android で使う・台数を選ぶなど）を開いている途中か（トレイのメニューからは、そのあいだも押せるため）
+        static bool ModalOpen => Application.OpenForms.Cast<Form>().Any(f => f.Visible && f.Modal);
+
         // デバイスを管理：このリンクを使っているデバイスの一覧を見せ、登録を外せる（このデバイスはいつでも、ほかは 1 日使っていないものだけ）
         void ManageDevices()
         {
             var link = VlessLink.Parse(S.Link);
-            if (link == null || busy) return;
+            if (link == null || busy || ModalOpen) return;
             ShowFromTray();
             using (var d = new DevicesDialog(S, link, () => connected ? S.Port : 0, () =>
             {
@@ -672,7 +697,18 @@ namespace RiftgateClient
             RefreshUi();
         }
 
+        // Android で使う：Android 版をスマホに渡す（同じ Wi-Fi の QR コード・PC に保存）と、自分のリンクの QR コード
+        void UseOnAndroid()
+        {
+            var link = VlessLink.Parse(S.Link);
+            if (link == null || busy || ModalOpen) return;
+            ShowFromTray();
+            using (var d = new AndroidDialog(S, link, () => connected ? S.Port : 0)) d.ShowDialog(this);
+        }
+
         // 台数がいっぱいのとき：このリンクを使っているデバイスを見せ、外すデバイスを選んでもらう（外せるのは 1 日使っていないデバイスだけ）。選ばなければ null
+        const string MorePick = "+more";   // 選んだのが「台数を増やしてもらう」（デバイスの印は 16 進の 12 文字なので重ならない）
+
         string PickDeviceToRemove(ActResult r)
         {
             ShowFromTray();
@@ -712,9 +748,21 @@ namespace RiftgateClient
                 var idle = r.Devices.FindIndex(d => d.Idle);
                 if (idle >= 0) list.SelectedIndex = idle;
                 f.Controls.AddRange(new Control[] { msg, list, ok, cancel });
+                // ホストが許可していれば、外す代わりに台数を増やしてもらうよう頼める
+                bool wantMore = false;
+                if (r.MoreOk && r.Max > 0 && r.Max < 10)
+                {
+                    f.ClientSize = new Size(460, 334);
+                    var more = new Button { Text = L.T("台数を増やしてもらう…") };
+                    more.SetBounds(14, 286, 260, 34);
+                    more.Click += (o, e) => { wantMore = true; f.DialogResult = DialogResult.Abort; };
+                    f.Controls.Add(more);
+                }
                 f.AcceptButton = ok; f.CancelButton = cancel;
                 Theme.Use(f);
-                return f.ShowDialog(this) == DialogResult.OK && list.SelectedIndex >= 0 && r.Devices[list.SelectedIndex].Idle ? r.Devices[list.SelectedIndex].H : null;
+                var res = f.ShowDialog(this);
+                if (wantMore) return MorePick;
+                return res == DialogResult.OK && list.SelectedIndex >= 0 && r.Devices[list.SelectedIndex].Idle ? r.Devices[list.SelectedIndex].H : null;
             }
         }
 
@@ -887,6 +935,16 @@ namespace RiftgateClient
                     if (u != null)
                     {
                         usage = u;
+                        // 台数のお願いに返事があった：1 回だけ知らせる
+                        var ans = Info.MoreAnswer(S, link.Id, u);
+                        if (ans == "yes" || ans == "no")
+                        {
+                            int n = S.MoreAskN;
+                            lock (S) { S.ClearMoreAsk(); S.Save(); }
+                            tray.ShowBalloonTip(8000, "Riftgate", ans == "yes" ? Info.MoreYesText(n, u) : L.T("台数を増やすお願いは断られました。"), ToolTipIcon.Info);
+                            Log.Write("more devices: " + ans);
+                        }
+                        else if (ans == "gone") lock (S) { S.ClearMoreAsk(); S.Save(); }   // 別のデバイスの新しいお願いに置き換わった
                         var month = DateTime.UtcNow.ToString("yyyy-MM");
                         if (S.LastUsed != u.Used || S.LastCap != u.Cap || S.LastMonth != month)
                         {

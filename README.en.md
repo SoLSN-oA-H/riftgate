@@ -29,7 +29,7 @@ Get them from [Releases](https://github.com/SoLSN-oA-H/riftgate/releases) and ru
 |---|---|
 | `Riftgate.exe` | You (the person who sets up the VPS and manages friends) |
 | `RiftgateClient.exe` | Friends (Windows) |
-| `Riftgate-android-<version>.apk` | Friends (Android 8.0 or later, 64-bit) |
+| `Riftgate-android-<version>.apk` | Friends (Android 8.0 or later, 64-bit; "Use on Android" in the Windows friend app hands it to a phone on the same Wi-Fi with a QR code) |
 
 ## Features
 
@@ -39,7 +39,7 @@ Get them from [Releases](https://github.com/SoLSN-oA-H/riftgate/releases) and ru
 - **Your home IP stays hidden**: friends' traffic normally leaves from the VPS. Your home PC only connects outward, so no port forwarding is needed
 - **Works while your PC is off**: the relay, traffic counting and stopping friends at their limits all run on the VPS alone
 - **Changing the IP doesn't drop connected friends**: their apps move to the new VPS automatically (send new links to friends who weren't connected)
-- **Devices per link**: friends using the Riftgate app can normally use 2 devices each (like a license key, a shared link only works on that many devices). Friends can remove devices from their own app
+- **Devices per link**: friends using the Riftgate app can normally use 2 devices each (like a license key, a shared link only works on that many devices). Friends can remove devices from their own app. Friends you allow can ask for more devices (you decide each time)
 - **Automatic updates**: new versions of the Windows friend app are delivered from the VPS and signed with a key only your PC has. Your app replaces itself with "Update" after checking the signature
 - **4 languages, dark mode**: both apps in Japanese, Chinese, English and Korean. The guide you send can be written in your friend's language
 

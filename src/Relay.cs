@@ -590,6 +590,87 @@ namespace Riftgate
             }
         }
 
+        // ---------- 友達の「デバイスの数を増やして」のお願い ----------
+        // 決めるのは PC の持ち主（毎回、画面で聞く）。ここではお願いを控え、画面に知らせるだけ。
+        // 返事（wait / yes / no）は limits.json に載せ、サーバーが友達のアプリに見せる
+        public event Action<Friend> MoreAsked;   // 別のスレッドから呼ぶ（画面の側で BeginInvoke する）
+        public static readonly TimeSpan MoreNoHold = TimeSpan.FromHours(1);   // 断ってからこの間は、同じ友達のお願いを自動で断る
+
+        static object MoreState(Friend f) => f.MoreT > 0 && (f.MoreSt == "wait" || f.MoreSt == "yes" || f.MoreSt == "no")
+            ? (object)new Dictionary<string, object> { ["n"] = f.MoreN, ["st"] = f.MoreSt, ["t"] = f.MoreT }
+            : new Dictionary<string, object>();
+
+        readonly object moreGate = new object();   // 受け取る（確認のスレッド）と答える（画面のスレッド）が重ならないように
+
+        void ApplyMoreRequests(Dictionary<string, Tuple<int, long>> more)
+        {
+            lock (moreGate)
+            foreach (var kv in more)
+            {
+                var f = S.Friends.FirstOrDefault(x => x.Uuid == kv.Key);
+                if (f == null) continue;
+                int n = kv.Value.Item1, cur = Settings.MaxDevicesOf(f);
+                long t = kv.Value.Item2;
+                if (f.MoreT == t && f.MoreN == n) continue;   // もう受け取ったお願い
+                bool held = DateTime.TryParse(f.MoreNoAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var no) && DateTime.UtcNow - no.ToUniversalTime() < MoreNoHold;
+                bool again = f.MoreN == n && (f.MoreSt == "wait" || (f.MoreSt == "no" && held));   // 同じ台数の頼み直し
+                f.MoreN = n; f.MoreT = t;
+                queueDirty = true;   // 返事をサーバーの表に載せる（友達のアプリは、新しい時刻への返事を待つ）
+                if (again && S.MoreAllowedFor(f) && cur > 0 && n > cur)
+                    continue;   // 聞いている途中・断ったばかり：時刻だけ直し、ログも確認も増やさない
+                if (!S.MoreAllowedFor(f))
+                {
+                    f.MoreSt = "no";
+                    Log.Write(L.F("「{0}」からの、デバイスの数を {1} 台にするお願いを断りました（許可していないため）", f.Name, n));
+                }
+                else if (cur == 0 || n <= cur)
+                    f.MoreSt = "yes";   // もうその数まで使える
+                else if (held)
+                {
+                    f.MoreSt = "no";
+                    Log.Write(L.F("「{0}」からの、デバイスの数を {1} 台にするお願いを断りました（1 時間以内に断ったため）", f.Name, n));
+                }
+                else
+                {
+                    f.MoreSt = "wait";
+                    Log.Write(L.F("「{0}」が、デバイスの数を {1} 台から {2} 台に増やしてほしいと頼んでいます", f.Name, cur, n));
+                    MoreAsked?.Invoke(f);
+                }
+            }
+        }
+
+        // 画面で答えた（画面のスレッドから呼ぶ。保存とサーバーへの送信は呼ぶ側）。t は聞いたときのお願いの時刻。
+        // 聞いている間に新しいお願いが来ていたら、許可はその台数まで増やし、新しいお願いはまた聞く
+        // hold：断ったあと 1 時間、新しいお願いを自動で断る（許可を外して断るときは false）
+        public void AnswerMore(Friend f, int n, long t, bool yes, bool hold = true)
+        {
+            lock (moreGate) AnswerMoreCore(f, n, t, yes, hold);
+        }
+
+        void AnswerMoreCore(Friend f, int n, long t, bool yes, bool hold)
+        {
+            if (!S.Friends.Contains(f)) return;
+            bool same = f.MoreT == t && f.MoreSt == "wait";
+            int cur = Settings.MaxDevicesOf(f);
+            if (yes)
+            {
+                if (cur > 0 && n > cur && n <= Settings.MaxMoreDevices)
+                {
+                    f.MaxDevices = n == Settings.DefaultMaxDevices ? (int?)null : n;
+                    Log.Write(L.F("「{0}」のお願いで、デバイスの数を {1} 台にしました", f.Name, n));
+                }
+                if (same || (f.MoreSt == "wait" && f.MoreN <= Settings.MaxDevicesOf(f))) f.MoreSt = "yes";
+            }
+            else if (f.MoreSt == "wait" && f.MoreN <= n)
+            {
+                // 聞いている間に同じ台数以下で頼み直されていても断る（時刻で比べると、頼み直しが続く限り「いいえ」が効かないため）。
+                // もっと多い台数の頼みは、まだ見せていないので断らず、また聞く
+                f.MoreSt = "no";
+                if (hold) f.MoreNoAt = DateTime.UtcNow.ToString("o");
+                Log.Write(L.F("「{0}」からの、デバイスの数を {1} 台にするお願いを断りました", f.Name, f.MoreN));
+            }
+        }
+
         bool queueDirty;   // 順番待ちだけが変わった（サーバーの表を書き直せばよく、Xray の入れ直しはいらない）
         const int MaxFriendChangesPerHour = 6;
         readonly Dictionary<string, List<DateTime>> recentChanges = new Dictionary<string, List<DateTime>>();   // 友達ごとの、最近の出口の変更の時刻
@@ -660,6 +741,8 @@ namespace Riftgate
                 ["region"] = Settings.LegacyRegion(S.RegionOf(f)),   // 前の版の友達のアプリ用
                 ["place"] = S.RegionOf(f),            // この友達がいる国（人ごとの設定が無ければ全体の設定）
                 ["home_ok"] = S.HomeAllowedFor(f),    // 友達が自分で「家から出す」を頼めるか（友達のアプリはボタンを出さない）
+                ["more_ok"] = S.CanAskMore(f),        // 友達がデバイスの数を増やすよう頼めるか（友達のアプリはボタンを出さない）
+                ["more"] = MoreState(f),              // そのお願いへの返事（無ければ空）
                 ["strict"] = f.StrictInvite,          // はじめから招待の鍵では出られない友達（false は、デバイスを登録してから）
                 // 登録したデバイスの控え（新しいサーバーは、ここから始める）
                 ["devices"] = Settings.DevicesOf(f).Select(d => (object)new Dictionary<string, object>
@@ -776,7 +859,7 @@ namespace Riftgate
                     S.UsageDay = today;
                     foreach (var f in S.Friends) f.TodayBytes = 0;
                 }
-                var usage = Ssh.QueryUsage(ip, S.ToServerBackup(), LimitsJson(), out var requests, out var devices);
+                var usage = Ssh.QueryUsage(ip, S.ToServerBackup(), LimitsJson(), out var requests, out var more, out var devices);
                 if (devices != null && S.Current?.Ip == ip) SyncDevices(devices);   // 引っ越し中の古いサーバーの一覧では書き換えない
                 // 前回読んだときからの秒数（今の速さを出すため。間があきすぎたら出さない）
                 var now = DateTime.UtcNow;
@@ -796,6 +879,7 @@ namespace Riftgate
                     if (b >= ActiveThresholdBytes) f.LastActive = DateTime.Now.ToString("o");
                 }
                 ApplyFriendRequests(requests);
+                if (S.Current?.Ip == ip) ApplyMoreRequests(more);
                 S.Save();
                 EnsureInfo(ip);
             }
@@ -829,9 +913,10 @@ namespace Riftgate
             lock (sshGate)
             {
                 if (S.Current == null) return false;
-                var reqs = Ssh.QueryRequests(S.Current.Ip);
-                if (reqs.Count == 0) return false;
+                var reqs = Ssh.QueryRequests(S.Current.Ip, out var more);
+                if (reqs.Count == 0 && more.Count == 0) return false;
                 ApplyFriendRequests(reqs);
+                ApplyMoreRequests(more);
                 S.Save();
                 FinishPoll();
                 return true;
@@ -895,6 +980,7 @@ namespace Riftgate
                     Devices = (f.Devices ?? new List<Device>()).Where(Device.IsValid).Take(10).ToList(),
                     StrictInvite = f.StrictInvite,
                     HomeAllowed = f.HomeAllowed,
+                    MoreAllowed = f.MoreAllowed,
                     Region = Settings.ValidRegion(f.Region) ? Settings.NormRegion(f.Region) : null,
                 });
             }
@@ -988,6 +1074,7 @@ namespace Riftgate
             S.FriendRegion = b.FriendRegion;
             S.DefaultCapGb = b.DefaultCapGb;
             S.HomeForbidden = b.HomeForbidden;
+            S.MoreAllowedAll = b.MoreAllowedAll;
             S.HomeSites = b.HomeSites != null && b.HomeSites.Count > 0 && b.HomeSites.Count <= Settings.MaxHomeSites && b.HomeSites.All(Settings.ValidSite) ? b.HomeSites : null;
             S.HomeApps = b.HomeApps != null && b.HomeApps.Count > 0 && b.HomeApps.Count <= Settings.MaxHomeApps && b.HomeApps.All(Settings.ValidApp) ? b.HomeApps : null;
             S.Friends = b.Friends;

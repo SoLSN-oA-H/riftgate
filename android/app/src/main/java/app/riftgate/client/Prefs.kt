@@ -89,6 +89,15 @@ class Prefs(ctx: Context) {
     fun unlimitedFor(invite: String) = sp.getString("unlimited", null) == hash(invite)
     fun setUnlimited(invite: String?) { sp.edit().putString("unlimited", invite?.let { hash(it) }).apply() }
 
+    // 送った「デバイスの数を増やして」のお願い（どのリンクか＝ID の SHA-256、何台、サーバーが受け取った時刻）。返事が出たら消す
+    fun moreAskFor(invite: String): Pair<Int, Long>? {
+        if (sp.getString("moreHash", null) != hash(invite)) return null
+        val n = sp.getInt("moreN", 0); val t = sp.getLong("moreT", 0)
+        return if (n > 0 && t > 0) Pair(n, t) else null
+    }
+    fun setMoreAsk(invite: String, n: Int, t: Long) { sp.edit().putString("moreHash", hash(invite)).putInt("moreN", n).putLong("moreT", t).apply() }
+    fun clearMoreAsk() { sp.edit().remove("moreHash").remove("moreN").remove("moreT").apply() }
+
     // このリンクで「VR」とサーバーに知らせ終えたか（VR を見分けられない前の版で android として登録した VR を、1 回だけ直すため）
     fun vrSentFor(invite: String) = sp.getString("vrSent", null) == hash(invite)
     fun setVrSent(invite: String) { sp.edit().putString("vrSent", hash(invite)).apply() }

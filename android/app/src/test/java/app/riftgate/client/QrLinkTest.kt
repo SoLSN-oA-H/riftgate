@@ -23,6 +23,21 @@ class QrLinkTest {
         }
     }
 
+    // Windows の友達用アプリ（client/QrLink.cs。「Android で使う」→「自分のリンクの QR コード」）が作った中身も、同じように戻せるか
+    @Test fun decodesClientSamples() {
+        val client = javaClass.classLoader!!.getResourceAsStream("rg1_client_samples.txt")!!.bufferedReader(Charsets.UTF_8).readLines().filter { it.isNotBlank() }
+        assertTrue(client.isNotEmpty())
+        for (line in client) {
+            val (qr, link) = line.split('\t')
+            val fromQr = VlessLink.parse(qr)
+            val orig = VlessLink.parse(link)
+            assertNotNull("original parses", orig)
+            assertNotNull("qr parses", fromQr)
+            assertEquals(orig!!.copy(name = ""), fromQr!!.copy(name = ""))
+            assertTrue(orig.name.startsWith(fromQr.name) && fromQr.name.isNotEmpty())
+        }
+    }
+
     // 前の空白・後ろの改行は無視して読む（チャットから貼ったときなど）
     @Test fun ignoresSurroundingWhitespace() {
         val qr = samples.first().split('\t')[0]

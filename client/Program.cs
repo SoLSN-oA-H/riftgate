@@ -14,6 +14,20 @@ namespace RiftgateClient
         [STAThread]
         static void Main(string[] args)
         {
+            // exe に埋め込んだ DLL（QRCoder）を読み込む。exe と同じフォルダに同じ名前のファイルがあると Windows はそちらを先に読むので、
+            // QR コードを作る前に QrLink.Planted で確かめる（ダウンロードのフォルダに、だれかが置いたものを動かさないように）
+            AppDomain.CurrentDomain.AssemblyResolve += (o, e) =>
+            {
+                var name = new System.Reflection.AssemblyName(e.Name).Name;
+                if (name != "QRCoder") return null;
+                using (var st = typeof(Program).Assembly.GetManifestResourceStream("lib." + name + ".dll"))
+                {
+                    if (st == null) return null;
+                    var ms = new MemoryStream();
+                    st.CopyTo(ms);
+                    return System.Reflection.Assembly.Load(ms.ToArray());
+                }
+            };
             System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
             Paths.Ensure();
             var s = Settings.Load();

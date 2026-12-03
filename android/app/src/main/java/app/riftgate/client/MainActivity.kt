@@ -72,7 +72,7 @@ class MainActivity : Activity() {
     private var liveTicks = 0
     @Volatile private var measuring = false
     private var liveGen = 0        // つなぐたびに増やす（前のつながりで測った遅延を、新しいつながりに使わない）
-    private var shown = false      // 画面が前に出ているか
+    @Volatile private var shown = false      // 画面が前に出ているか（裏の読み込みからも見る）
     // アップデート：サーバーにある新しい版（署名を確かめたもの）。つないだとき・そのあと 6 時間ごとに確かめる
     private var upd: Update.Info? = null
     @Volatile private var updCheckedAt = 0L
@@ -385,6 +385,7 @@ class MainActivity : Activity() {
     private var reRegistered = false   // 断られたので登録し直した（続けて何度もしない）
     // 登録した直後：この時（起動してからのミリ秒。時計合わせでずれない）まではつながらなくても試し直す（サーバーの中継の入れ直し待ち）
     @Volatile private var settleUntil = 0L
+    private val MORE_PICK = "+more"   // 台数がいっぱいの画面で「台数を増やしてもらう」を選んだ（デバイスの印は 16 進の 12 文字なので重ならない）
     @Volatile private var clearedId: String? = null   // 断られて登録し直す前の、このデバイスの ID
     @Volatile private var gen = 0   // つなぐ処理の世代（切ってすぐつなぎ直したとき、前の処理が新しい処理を邪魔しないように）
 
@@ -406,7 +407,16 @@ class MainActivity : Activity() {
             if (r.full && r.devices.isNotEmpty()) {
                 // このリンクを使っているデバイスを見せ、使わなくなったデバイス（1 日使っていないもの）を選んで外してもらう
                 val pick = pickDeviceToRemove(r)
-                if (pick != null) {
+                // 台数を増やしてもらう：何台にしてほしいかを選び、ホストに頼む（決めるのはホスト。返事は「デバイスを管理」に出る。アプリを開いていれば Toast でも）。
+                // 選ばなければ、ふつうの「台数がいっぱい」を出す
+                val n = if (pick == MORE_PICK) askCountWait(r.max) else 0
+                if (n > 0) {
+                    val t = Net.askMore(port, invite.id, n)
+                    android.util.Log.i("Riftgate", "register: asked for more devices (" + (if (t > 0) "sent" else if (t < 0) "forbidden" else "failed") + ")")
+                    if (t > 0) { prefs.setMoreAsk(invite.id, n, t); return L.f("%d 台にしてほしいと友達に頼みました。増やしてもらえたら、もう一度「接続」を押してください。", n) }
+                    return L.t(if (t < 0) "今は台数を増やすよう頼めません（友達が許可していません）。" else "お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。")
+                }
+                if (pick != null && pick != MORE_PICK) {
                     when (Net.kick(port, invite.id, key, pick)) {
                         "ok" -> { android.util.Log.i("Riftgate", "register: removed an unused device"); r = Net.activate(port, invite.id, key, kind) ?: r }
                         "recent" -> return L.t("そのデバイスは 1 日以内に使われているので外せませんでした。")
@@ -533,6 +543,7 @@ class MainActivity : Activity() {
         val done = java.util.concurrent.CountDownLatch(1)
         var answer: String? = null
         ui.post {
+            if (isFinishing || isDestroyed) { done.countDown(); return@post }   // 画面が作り直された後は出さない（落ちないように）
             var chosen = r.devices.indexOfFirst { it.idle }
             var dlg: AlertDialog? = null
             // 説明と一覧を本文に並べる（見出しに長い文を入れると途中で切れるため）
@@ -549,17 +560,91 @@ class MainActivity : Activity() {
                 })
             }
             body.addView(group)
-            dlg = AlertDialog.Builder(this)
+            val b = AlertDialog.Builder(this)
                 .setView(ScrollView(this).apply { addView(body) })
                 .setPositiveButton(L.t("外してこのデバイスで使う")) { _, _ -> if (chosen >= 0 && r.devices[chosen].idle) answer = r.devices[chosen].h }
                 .setNegativeButton(L.t("キャンセル"), null)
                 .setOnDismissListener { done.countDown() }
-                .create()
+            // ホストが許可していれば、外す代わりに台数を増やしてもらうよう頼める
+            if (r.moreOk && r.max in 1..9) b.setNeutralButton(L.t("台数を増やしてもらう…")) { _, _ -> answer = MORE_PICK }
+            dlg = b.create()
             dlg.show()
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = chosen >= 0
         }
         done.await(10, java.util.concurrent.TimeUnit.MINUTES)
         return answer
+    }
+
+    // 何台にしてほしいかを選んでもらう（今より多く、10 台まで）。選んだら pick(台数)
+    private fun askCount(cur: Int, pick: (Int) -> Unit, cancel: () -> Unit = {}) {
+        val ns = (cur + 1..10).toList()
+        if (ns.isEmpty() || isFinishing || isDestroyed) { cancel(); return }   // 画面が作り直された後は出さない（落ちないように）
+        var chosen = 0
+        var picked = false
+        // 説明と選ぶものを本文に並べる（見出しに長い文を入れると途中で切れるため）
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), 0) }
+        body.addView(TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            text = L.f("このリンクで使えるデバイスを何台にしてほしいですか？（今は %d 台）\n増やすかどうかは友達が決めます。", cur)
+        })
+        val group = android.widget.RadioGroup(this).apply { setPadding(0, dp(8), 0, 0) }
+        ns.forEachIndexed { i, n ->
+            group.addView(android.widget.RadioButton(this).apply {
+                id = View.generateViewId(); text = L.f("%d 台", n); isChecked = i == 0
+                setOnClickListener { chosen = i }
+            })
+        }
+        body.addView(group)
+        AlertDialog.Builder(this)
+            .setTitle(L.t("台数を増やしてもらう"))
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton(L.t("頼む")) { _, _ -> picked = true; pick(ns[chosen]) }
+            .setNegativeButton(L.t("キャンセル"), null)
+            .setOnDismissListener { if (!picked) cancel() }
+            .show()
+    }
+
+    // 裏の処理から呼ぶ版（画面に聞いて、答えを待つ）。選ばなければ 0
+    private fun askCountWait(cur: Int): Int {
+        val done = java.util.concurrent.CountDownLatch(1)
+        var answer = 0
+        ui.post { askCount(cur, { answer = it; done.countDown() }, { done.countDown() }) }
+        done.await(10, java.util.concurrent.TimeUnit.MINUTES)
+        return answer
+    }
+
+    // 台数のお願いの返事（yes / no は 1 回だけ。見せたら消す）。お願いしていなければ null。
+    // 制限なしにしてもらえたときは yes0。別のデバイスの新しいお願いに置き換わったら、黙って消す（返事はもう来ない）。
+    // 裏の読み込みと「デバイスを管理」が同時に呼んでも、同じ返事を 2 回出さないよう 1 つずつ
+    @Synchronized
+    private fun moreAnswerOnce(l: VlessLink, u: Usage?): Pair<String, Int>? {
+        val a = prefs.moreAskFor(l.id) ?: return null
+        val ans = Net.moreAnswer(a.first, a.second, u) ?: return null
+        if (ans != "wait") prefs.clearMoreAsk()
+        if (ans == "gone") return null
+        return Pair(if (ans == "yes" && u?.max == 0) "yes0" else ans, a.first)
+    }
+
+    private fun moreText(a: Pair<String, Int>) = when (a.first) {
+        "yes0" -> L.t("台数の制限をなくしてもらえました。")
+        "yes" -> L.f("%d 台に増やしてもらえました。", a.second)
+        "no" -> L.t("台数を増やすお願いは断られました。")
+        else -> L.f("%d 台にしてほしいと頼みました。返事を待っています。", a.second)
+    }
+
+    // 「デバイスを管理」から頼む
+    private fun askMore(l: VlessLink, cur: Int) {
+        askCount(cur, { n ->
+            managing = true; refresh()
+            Thread {
+                val t = viaInfo(l) { Net.askMore(it, l.id, n) } ?: 0L
+                if (t > 0) prefs.setMoreAsk(l.id, n, t)
+                val msg = L.t(if (t > 0) "お願いを送りました。友達が答えると、「デバイスを管理」に出ます（アプリを開いていれば、画面にも短く出ます）。"
+                              else if (t < 0) "今は台数を増やすよう頼めません（友達が許可していません）。"
+                              else "お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。")
+                ui.post { managing = false; refresh(); manageDevices(msg) }
+            }.start()
+        })
     }
 
     // サーバーと話す：つないでいればその中継で、つないでいなければ一時的に中継を動かして（招待の鍵でもお知らせ係には届く）。裏の処理から呼ぶ
@@ -594,7 +679,7 @@ class MainActivity : Activity() {
     }
 
     private fun showDevices(l: VlessLink, u: Usage?, message: String?) {
-        if (isFinishing) return
+        if (isFinishing || isDestroyed) return   // 画面が作り直された後（ダークモードの切り替えなど）は出さない
         val ds = u?.devices
         val mine = prefs.deviceFor(l.id)?.let { handleOf(it.id) }
         val now = u?.now ?: Date()
@@ -631,9 +716,14 @@ class MainActivity : Activity() {
             body.addView(group)
             body.addView(line(L.t("このデバイスはいつでも外せます。ほかのデバイスは、最後に使ってから 1 日たったものだけ外せます（なくしたデバイスなど）。"), 13f, gray))
         }
+        // 台数のお願いの返事（あれば）
+        val more = moreAnswerOnce(l, u)
+        if (more != null) body.addView(line(moreText(more), 14f).apply { setPadding(0, dp(12), 0, 0) })
+        val canAsk = u != null && u.moreOk && u.max in 1..9   // 返事を待っている間も頼み直せる（お願いが届かずに消えたときに、待ち続けないように）
         val b = AlertDialog.Builder(this).setTitle(L.t("デバイスを管理…").trimEnd('…')).setView(ScrollView(this).apply { addView(body) })
             .setNegativeButton(L.t("閉じる"), null)
         if (ds != null) b.setPositiveButton(L.t("選んだデバイスの登録を外す")) { _, _ -> if (chosen >= 0) confirmRemove(l, ds[chosen], ds[chosen].h == mine) }
+        if (canAsk) b.setNeutralButton(L.t("台数を増やしてもらう…")) { _, _ -> askMore(l, u!!.max) }
         dlg = b.create()
         dlg.show()
         dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
@@ -813,8 +903,12 @@ class MainActivity : Activity() {
             if (newRegion) { prefs.region = if (u.region == "auto") null else u.region; android.util.Log.i("Riftgate", "region updated: " + u.region) }
             // 国が決まり、今の決まりと同じなら、つなぎ直さない（全部の通信が一瞬切れるため）
             val changed = ipChanged || (newRegion && (u.region == "auto" || (if (u.region == "none") "" else u.region) != place))
+            // 画面を見ていないとき（裏に回している間）は返事を消さない（次に開いたときに出す）
+            val more = if (shown) moreAnswerOnce(l, u)?.takeIf { it.first != "wait" } else null
             ui.post {
                 usage = u
+                // 台数のお願いに返事があった：1 回だけ知らせる
+                if (more != null) android.widget.Toast.makeText(this, moreText(more), android.widget.Toast.LENGTH_LONG).show()
                 // 知らせた直後：サーバーはすぐ送り元の IP で国を決めるので、4 秒後と 12 秒後に読み直して確かめる
                 if (reported) for (ms in longArrayOf(4000, 12000)) ui.postDelayed({ if (state == "on") loadUsage() }, ms)
                 if (changed && state == "on") {

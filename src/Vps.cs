@@ -289,7 +289,7 @@ namespace Riftgate
         // サーバーの中（127.0.0.1）でだけ待ち受け、外からは直接つながらない。友達は中継を通して、
         // info.riftgate という名前で届く（Xray がここへ回す）。使用量は自分の ID（UUID）を知っている人にしか見えない
         public const int DevicesInfoVersion = 12;   // デバイスの登録を受け付けるお知らせ係の版（これより前のサーバーには、招待の鍵の制限を入れない）
-        public const int InfoVersion = 27;   // 27：デバイスの種類に VR（vr）。同じデバイスが種類を知らせ直したら、種類だけ直す。26：Android の友達用アプリの配布（/client/android.json・/client/Riftgate.apk）。25：安全のための見直し（設定が変わる頼みは 1 時間に 6 回まで・再起動の前に通信量を控えに足す・再起動は 5 秒に 1 回まで・知らせは 1 分に 20 回まで・遅い接続を切る・geo.txt を安全に開く・広すぎる範囲を捨てる・Xray の管理用の窓口を守る）。24：国の判定の知らせですぐ動く係（where）を 2 秒に 1 回までにする（連打で重くならないように）。23：友達がいる国を国のコードで（place：auto / none / JP など。その国のサイトは中継を通さない）。国ごとの IP の範囲を配る（/cc/JP）。22：友達のアプリが国の判定を知らせたら、すぐ送り元の IP で国を決める（where。1 分待たない）。21：送り元の IP の国名（ipcc：JP など。表示だけ）。IP の登録機関の公開一覧から geo.py が 7 日ごとに作る。20：デバイスの送り元の IP で中国かを決め（ipc。IP は保存しない）、友達のアプリとホストに渡す。中国の IP の範囲（cn-ip.txt）は PC が置く。19：友達ごとの国（clients[].region）と、友達が自分で家から出すのを許可するか（home_ok。許可していなければ頼みを受けない）。18：友達のアプリが、そのデバイスの国の判定を知らせる（report）。デバイスごとの今月の通信量と速さも数える。17：使用量の返事に、友達がいる国（region：auto / cn / other。中国のときだけ中国のサイトなどを直接つなぐ）。16：使用量の返事に、このリンクのデバイスの一覧（友達のアプリの「デバイスを管理」）。15：台数がいっぱいのとき、新しいデバイスから、1 日使っていないデバイスを外せる（kick）。14：友達が自分のデバイスの登録を外せる（deactivate）。13：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える（strict）。12：デバイスの登録（1 つのリンクで使えるデバイスの数）。11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
+        public const int InfoVersion = 28;   // 28：友達がデバイスの数を増やすよう頼む（more。PC の持ち主が許可した友達だけ。決めるのも PC の持ち主）。27：デバイスの種類に VR（vr）。同じデバイスが種類を知らせ直したら、種類だけ直す。26：Android の友達用アプリの配布（/client/android.json・/client/Riftgate.apk）。25：安全のための見直し（設定が変わる頼みは 1 時間に 6 回まで・再起動の前に通信量を控えに足す・再起動は 5 秒に 1 回まで・知らせは 1 分に 20 回まで・遅い接続を切る・geo.txt を安全に開く・広すぎる範囲を捨てる・Xray の管理用の窓口を守る）。24：国の判定の知らせですぐ動く係（where）を 2 秒に 1 回までにする（連打で重くならないように）。23：友達がいる国を国のコードで（place：auto / none / JP など。その国のサイトは中継を通さない）。国ごとの IP の範囲を配る（/cc/JP）。22：友達のアプリが国の判定を知らせたら、すぐ送り元の IP で国を決める（where。1 分待たない）。21：送り元の IP の国名（ipcc：JP など。表示だけ）。IP の登録機関の公開一覧から geo.py が 7 日ごとに作る。20：デバイスの送り元の IP で中国かを決め（ipc。IP は保存しない）、友達のアプリとホストに渡す。中国の IP の範囲（cn-ip.txt）は PC が置く。19：友達ごとの国（clients[].region）と、友達が自分で家から出すのを許可するか（home_ok。許可していなければ頼みを受けない）。18：友達のアプリが、そのデバイスの国の判定を知らせる（report）。デバイスごとの今月の通信量と速さも数える。17：使用量の返事に、友達がいる国（region：auto / cn / other。中国のときだけ中国のサイトなどを直接つなぐ）。16：使用量の返事に、このリンクのデバイスの一覧（友達のアプリの「デバイスを管理」）。15：台数がいっぱいのとき、新しいデバイスから、1 日使っていないデバイスを外せる（kick）。14：友達が自分のデバイスの登録を外せる（deactivate）。13：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える（strict）。12：デバイスの登録（1 つのリンクで使えるデバイスの数）。11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
         public const string InfoDir = "/var/lib/riftgate-info";
         public const int InfoPort = 10086;
         public const string InfoUser = "riftgate-info";   // お知らせ係だけのユーザー（Xray の設定や鍵は読めない）
@@ -315,6 +315,17 @@ def rep_ok(inv):
             return True
         v[1] += 1
         return v[1] <= 20
+# 台数のお願いは、1 人の友達につき 30 秒に 1 回まで（連打で PC の持ち主のログや確認を増やせないように）
+MORES = {}
+def more_rate_ok(u):
+    now = time.time()
+    with REPS_LOCK:
+        for k in [k for k, v in MORES.items() if now - v > 30]:
+            del MORES[k]
+        if u in MORES:
+            return False
+        MORES[u] = now
+        return True
 class S(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
     request_queue_size = 48
@@ -347,6 +358,9 @@ KP = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 RP = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/report/([0-9a-f]{16})/(cn|other|none|[A-Z]{2})/(host|tz|region|lang|net|sim|keep|probe|ip)$')
 # 国ごとの IP の範囲（友達のアプリが、その国のサイトを中継に通さないのに使う。root の通信量係が geo.txt から作って置く）
 CC = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/cc/([A-Z]{2})$')
+# 友達が「デバイスの数を n 台に増やして」と頼む。ここではお願いを置くだけで、決めるのは PC の持ち主（毎回 PC の画面で聞く）。
+# 1 人の友達のお願いは 1 つだけ（頼み直したら書き直す）。返事は使用量の表（more）に載る。PC の持ち主が許可した友達だけ（more_ok）
+MO = re.compile(r'^/u/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/more/([2-9]|10)$')
 def known(u):
     try:
         with open(D + '/usage.json') as f:
@@ -501,6 +515,26 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 return self.small(500, b'{}')
             return self.small(202, b'{}')
+        mo = MO.match(p)
+        if mo:
+            e = known(mo.group(1))
+            if e is None:
+                return self.small(404, b'{}')
+            n, mx = int(mo.group(2)), e.get('max')
+            # 許可されていない・制限なし・今の数より多くない頼みは受けない
+            if e.get('more_ok') is not True or not isinstance(mx, int) or mx <= 0 or n <= mx:
+                return self.small(403, b'{}')
+            if not more_rate_ok(mo.group(1)):
+                return self.small(429, b'{}')
+            t = int(time.time())
+            try:
+                tmp = D + '/req/' + mo.group(1) + '.more.tmp'
+                with open(tmp, 'w') as f:
+                    json.dump({'n': n, 't': t}, f)
+                os.replace(tmp, D + '/req/' + mo.group(1) + '.more')
+            except Exception:
+                return self.small(500, b'{}')
+            return self.small(202, json.dumps({'t': t}).encode())
         m = X.match(p)
         e = known(m.group(1)) if m else None
         if e is None:
@@ -764,6 +798,45 @@ def take_requests():  # 友達が自分で出した「出口を変えて」の�
             pass
     return reqs
 
+MORE = re.compile(r'^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.more$')
+def take_more():  # 友達の「デバイスの数を増やして」のお願い（お知らせ係が置いたもの）を読んで消す。決めるのは PC の持ち主
+    out = {}
+    Q = I + '/req'
+    for n in (os.listdir(Q) if os.path.isdir(Q) else []):
+        m = MORE.match(n)
+        if not m:
+            continue
+        # 先に別の名前に移してから読む（読んでから消すまでに届いた新しいお願いを、読まずに消さないように）
+        try:
+            os.rename(Q + '/' + n, Q + '/' + n + '.take')
+        except Exception:
+            continue
+        n += '.take'
+        try:
+            fd = os.open(Q + '/' + n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd) as f:
+                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    o = json.loads(f.read(256))
+                    k = int(o['n'])
+                    if 2 <= k <= 10:
+                        out[m.group(1)] = {'n': k, 't': int(o['t'])}
+        except Exception:
+            pass
+        try:
+            os.unlink(Q + '/' + n)
+        except Exception:
+            pass
+    return out
+
+def more_of(c):  # PC の持ち主の返事（友達のアプリに見せる）：n 台のお願いに wait / yes / no、t はお願いの時刻
+    m = c.get('more')
+    if isinstance(m, dict) and m.get('st') in ('wait', 'yes', 'no'):
+        try:
+            return {'n': max(0, min(10, int(m['n']))), 'st': m['st'], 't': max(0, int(m['t']))}
+        except Exception:
+            pass
+    return None
+
 def make_cc():  # 国ごとの IP の範囲（1 行 1 つの CIDR）を、友達のアプリが読める所に置く（geo.txt が新しくなったときだけ作り直す）
     import ipaddress
     out = I + '/cc'
@@ -1003,7 +1076,7 @@ if mode == 'where':   # 続けて知らせが来ても 2 秒に 1 回まで（�
 lock = open(R + '/run/riftgate.lock', 'a')
 fcntl.flock(lock, fcntl.LOCK_EX)  # PC からの書き換え・期限切れ処理と重ならないように
 if mode == 'requests':  # PC が 20 秒ごとに呼ぶ軽い確認：お願いだけを渡す（通信量には触らない）
-    print(json.dumps({'req': take_requests()}))
+    print(json.dumps({'req': take_requests(), 'more': take_more()}))
     sys.exit(0)
 now = datetime.datetime.now(datetime.timezone.utc)
 stamp = now.strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -1089,7 +1162,7 @@ if mode == 'activate':  # 友達のアプリからの「このデバイスを登
             elif len(ds) >= mx:
                 # どのデバイスで使われているか（外せるのは、1 日使っていないデバイスだけ）
                 res = {'error': 'full', 'max': mx, 'now': stamp,
-                       'devices': dev_list(ds, now)}
+                       'devices': dev_list(ds, now), 'more_ok': cl[f].get('more_ok') is True}
             else:
                 d = {'id': str(uuid.uuid4()), 'video': str(uuid.uuid4()), 'key': key, 'kind': kind, 'added': stamp, 'seen': ''}
                 ds.append(d)
@@ -1245,13 +1318,16 @@ if isinstance(lim, dict):
         place = lim.get('place') if PLACE.match(str(lim.get('place') or '')) else old.get(region, 'auto')
         places = {c['id']: c['place'] if PLACE.match(str(c.get('place') or '')) else old.get(c.get('region')) or place for c in friends}
         home_ok = {c['id']: c.get('home_ok') is not False for c in friends}   # 友達が自分で家から出すのを頼めるか（無ければ許可）
+        more_ok = {c['id']: c.get('more_ok') is True for c in friends}       # 友達がデバイスの数を増やすよう頼めるか（無ければ頼めない）
+        mores = {c['id']: more_of(c) for c in friends}
         hsites = [x for x in (lim.get('home_sites') or []) if isinstance(x, str) and re.match(r'^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$', x) and len(x) <= 253][:50]
         happs = [x for x in (lim.get('home_apps') or []) if isinstance(x, str) and re.match(r'^[A-Za-z0-9][A-Za-z0-9 _.()+-]{0,59}\.exe$', x, re.I)][:30]
         table = {u: {'used': est[u], 'cap': capu[u] or 0, 'month': month, 'updated': stamp,
                      'video': video[u] if UUID.match(video[u]) else '', 'home': home[u], 'host': seen,
                      'queue': queue[u], 'waiting': num(lim.get('waiting', 0)),
                      'left': left[u], 'reset': reset[u], 'sites': hsites, 'apps': happs,
-                     'devices': len(dv.get(u, [])), 'max': mx[u], 'list': dev_list(dv.get(u, []), now), 'region': regions[u], 'place': places[u], 'home_ok': home_ok[u]} for u in fids}
+                     'devices': len(dv.get(u, [])), 'max': mx[u], 'list': dev_list(dv.get(u, []), now), 'region': regions[u], 'place': places[u], 'home_ok': home_ok[u],
+                     'more_ok': more_ok[u], 'more': mores[u]} for u in fids}
         try:
             save(I + '/usage.json', table, 0o640, 'riftgate-info')
         except Exception as e:
@@ -1272,7 +1348,7 @@ if isinstance(lim, dict):
 
 if mode == 'collect':
     reqs = take_requests()   # 友達のお願いも一緒に PC に渡す
-    print(json.dumps({'stat': [{'name': 'user>>>%s>>>traffic>>>downlink' % u, 'value': b} for u, b in pending.items()], 'req': reqs, 'devices': dv}))
+    print(json.dumps({'stat': [{'name': 'user>>>%s>>>traffic>>>downlink' % u, 'value': b} for u, b in pending.items()], 'req': reqs, 'more': take_more(), 'devices': dv}))
     pending = {}
 st['pending'] = pending
 save(ST, st)
@@ -1860,9 +1936,10 @@ WantedBy=multi-user.target
         // 今月の上限と友達の一覧（limits.json）をサーバーの通信量係に渡す（PC がオフの間も、サーバーだけで上限で止めるため）。
         // 通信量係がまだ無いサーバーでは、前と同じく Xray の数字を直接読む
         // requests：友達が自分で出した「出口を変えて」のお願い（友達の ID → (分, サーバーの時刻)）
-        public static Dictionary<string, long> QueryUsage(string ip, string backupJson, string limitsJson, out Dictionary<string, Tuple<int, long>> requests, out Dictionary<string, List<Device>> devices)
+        public static Dictionary<string, long> QueryUsage(string ip, string backupJson, string limitsJson, out Dictionary<string, Tuple<int, long>> requests, out Dictionary<string, Tuple<int, long>> more, out Dictionary<string, List<Device>> devices)
         {
             requests = new Dictionary<string, Tuple<int, long>>();
+            more = new Dictionary<string, Tuple<int, long>>();
             devices = null;
             if (backupJson.Contains("\n") || limitsJson.Contains("\n")) throw new Exception(L.T("控えの形が正しくありません"));
             string D = CloudInit.Dir;
@@ -1875,6 +1952,7 @@ WantedBy=multi-user.target
             var r = Exec(ip, cmd, backupJson + "\n" + limitsJson + "\n", 60);
             if (r.Item1 != 0) throw new Exception(L.T("通信量の読み取りに失敗しました: ") + r.Item2);
             requests = ParseRequests(r.Item2);
+            more = ParseMore(r.Item2);
             devices = ParseDevices(r.Item2);
             return ParseUsage(r.Item2);
         }
@@ -1982,11 +2060,33 @@ WantedBy=multi-user.target
 
         // 友達の「出口を変えて」のお願いを読む。分は決まった値だけ受け取る
         // 友達のお願いだけを読む（20 秒ごと）。通信量係が古い（お願いを読めない）ときは空
-        public static Dictionary<string, Tuple<int, long>> QueryRequests(string ip)
+        // more：友達の「デバイスの数を増やして」のお願い（友達の ID → (台数, サーバーの時刻)）
+        public static Dictionary<string, Tuple<int, long>> QueryRequests(string ip, out Dictionary<string, Tuple<int, long>> more)
         {
+            more = new Dictionary<string, Tuple<int, long>>();
             var r = Exec(ip, "if grep -q \"mode == 'requests'\" /opt/riftgate/usage.py 2>/dev/null; then /usr/bin/python3 /opt/riftgate/usage.py requests; fi", null, 30);
             if (r.Item1 != 0) throw new Exception(L.T("お願いの確認に失敗しました: ") + r.Item2);
+            more = ParseMore(r.Item2);
             return ParseRequests(r.Item2);
+        }
+
+        // 友達の「デバイスの数を n 台に増やして」のお願い。台数は 2〜10 だけ受け取る
+        public static Dictionary<string, Tuple<int, long>> ParseMore(string text)
+        {
+            var result = new Dictionary<string, Tuple<int, long>>();
+            int i = text.IndexOf('{'), j = text.LastIndexOf('}');
+            if (i < 0 || j < i) return result;
+            Dictionary<string, object> o;
+            try { o = Json.Obj(text.Substring(i, j - i + 1)); } catch { return result; }
+            if (!o.TryGetValue("more", out var mo) || !(mo is Dictionary<string, object> all)) return result;
+            foreach (var kv in all)
+            {
+                if (!Guid.TryParse(kv.Key, out var g) || g.ToString() != kv.Key || !(kv.Value is Dictionary<string, object> e)) continue;
+                if (!e.TryGetValue("n", out var nv) || !int.TryParse(nv?.ToString(), out var n) || n < 2 || n > 10) continue;
+                if (!e.TryGetValue("t", out var tv) || !long.TryParse(tv?.ToString(), out var t)) continue;
+                result[kv.Key] = Tuple.Create(n, t);
+            }
+            return result;
         }
 
         public static Dictionary<string, Tuple<int, long>> ParseRequests(string text)

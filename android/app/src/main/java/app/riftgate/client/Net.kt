@@ -14,7 +14,9 @@ import java.util.TimeZone
 // 今月の使用量（サーバーのお知らせ係から）
 // max：このリンクで使えるデバイスの数（0 = 制限なし、-1 = わからない）、devices：このリンクを使っているデバイス（古いサーバーなら null）、now：サーバーの時刻
 data class Usage(val used: Long, val cap: Long, val updated: Date?, val max: Int = -1, val devices: List<Net.Dev>? = null, val now: Date? = null,
-                 val region: String? = null)   // ホストが決めた「友達がいる国」（auto / none / 国のコード。古いサーバーの cn / other は CN / none に。無ければ null）
+                 val region: String? = null,   // ホストが決めた「友達がいる国」（auto / none / 国のコード。古いサーバーの cn / other は CN / none に。無ければ null）
+                 val moreOk: Boolean = false,   // デバイスの数を増やすよう頼めるか（ホストが決める。古いサーバーなら false）
+                 val moreN: Int = 0, val moreSt: String? = null, val moreT: Long = 0)   // 台数のお願いへのホストの返事（n 台・wait / yes / no・お願いの時刻。無ければ moreSt は null）
 
 object Net {
     internal fun open(port: Int, url: String, timeoutMs: Int): HttpURLConnection {
@@ -79,7 +81,8 @@ object Net {
     // kind：サーバーが受け付けた種類（古いサーバーは vr を知らないので android で頼み直す）
     // busy：登録や削除が 1 時間に 6 回を超えたので、サーバーが今は受け付けない
     data class Act(val id: String? = null, val video: String? = null, val unlimited: Boolean = false, val full: Boolean = false, val max: Int = 0,
-                   val now: Date? = null, val devices: List<Dev> = emptyList(), val kind: String = "android", val busy: Boolean = false)
+                   val now: Date? = null, val devices: List<Dev> = emptyList(), val kind: String = "android", val busy: Boolean = false,
+                   val moreOk: Boolean = false)   // 台数がいっぱいのとき：台数を増やすよう頼める（ホストが許可している）
     // 台数がいっぱいのときに見せる、このリンクを使っているデバイス（h は一覧の印。デバイスの ID そのものは見せない）
     data class Dev(val h: String, val kind: String, val seen: Date?, val added: Date?, val idle: Boolean,
                    val ipc: String? = null,    // サーバーが送り元の IP で決めた、中国か（cn / other / null）
@@ -117,7 +120,8 @@ object Net {
                         val o = JSONObject(c.inputStream.bufferedReader().use { it.readText().take(4096) })
                         val max = o.optInt("max", 0)
                         if (o.optBoolean("unlimited", false)) return Act(unlimited = true, max = max, kind = sent)
-                        if (o.optString("error") == "full") return Act(full = true, max = max, now = utc(o.optString("now")), devices = devs(o, "devices"), kind = sent)
+                        if (o.optString("error") == "full") return Act(full = true, max = max, now = utc(o.optString("now")), devices = devs(o, "devices"), kind = sent,
+                                                                       moreOk = o.optBoolean("more_ok", false))
                         if (o.optString("error") == "busy") return Act(busy = true, max = max, kind = sent)
                         val id = o.optString("id"); val video = o.optString("video")
                         if (runCatching { java.util.UUID.fromString(id); java.util.UUID.fromString(video) }.isSuccess) return Act(id = id, video = video, max = max, kind = sent)
@@ -241,6 +245,42 @@ object Net {
         return null
     }
 
+    // ホストに「デバイスの数を n 台に増やして」と頼む。サーバーはお願いを置くだけで、決めるのはホスト（毎回ホストの PC で答える）。
+    // 受け取られたらサーバーの時刻（返事を見分ける印）、許可されていない・今より多くないなら -1、届かない・古いサーバーなら 0
+    fun askMore(port: Int, invite: String, n: Int): Long {
+        val g = runCatching { java.util.UUID.fromString(invite).toString() }.getOrNull() ?: return 0
+        if (n !in 2..10) return 0
+        return try {
+            val c = open(port, "http://info.riftgate/u/$g/more/$n", 15000)
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setFixedLengthStreamingMode(0)
+            try {
+                when (c.responseCode) {
+                    202 -> JSONObject(c.inputStream.bufferedReader().use { it.readText().take(256) }).optLong("t", 0).coerceAtLeast(0)
+                    403 -> -1
+                    else -> 0
+                }
+            } finally { c.disconnect() }
+        } catch (e: Exception) {
+            android.util.Log.w("Riftgate", "more: " + e.javaClass.simpleName)
+            0
+        }
+    }
+
+    // 送ったお願いの返事：「yes」（増えた）・「no」（断られた）・「wait」（まだ）。お願いしていなければ null。
+    // 返事を見分けるのはお願いの時刻（同じ時刻の返事だけ使う）。台数が頼んだ数以上になっていれば、返事が無くても「yes」
+    fun moreAnswer(askN: Int, askT: Long, u: Usage?): String? {
+        if (askN <= 0 || askT <= 0) return null
+        if (u == null) return "wait"
+        if (u.max == 0 || u.max >= askN) return "yes"
+        if (u.moreT == askT && u.moreSt == "yes") return "yes"
+        if (u.moreT == askT && u.moreSt == "no") return "no"
+        // 同じリンクの別のデバイスが後から頼み、このお願いはサーバーで置き換わった（返事はもう来ない）
+        if (u.moreSt != null && u.moreT > askT) return "gone"
+        return "wait"
+    }
+
     fun usage(port: Int, uuid: String): Usage? = try {
         val c = open(port, "http://info.riftgate/u/" + java.util.UUID.fromString(uuid), 15000)
         try {
@@ -253,11 +293,16 @@ object Net {
                 }
                 val o = JSONObject(body)
                 val used = o.optLong("used", -1); val cap = o.optLong("cap", -1)
+                val mo = o.optJSONObject("more")
+                val moreSt = mo?.optString("st")?.takeIf { it == "wait" || it == "yes" || it == "no" }
+                val moreN = mo?.optInt("n", 0)?.coerceIn(0, 10) ?: 0
+                val moreT = mo?.optLong("t", 0)?.coerceAtLeast(0) ?: 0
                 if (used < 0 || cap <= 0) null
                 else Usage(used, cap, utc(o.optString("updated")), if (o.has("max")) o.optInt("max", -1).coerceIn(-1, 100) else -1,
                            if (o.has("list")) devs(o, "list") else null, utc(o.optString("now")),
                            o.optString("place").takeIf { it == "auto" || it == "none" || Place.isCode(it) }
-                               ?: when (o.optString("region")) { "cn" -> "CN"; "other" -> "none"; "auto" -> "auto"; else -> null })
+                               ?: when (o.optString("region")) { "cn" -> "CN"; "other" -> "none"; "auto" -> "auto"; else -> null },
+                           o.optBoolean("more_ok", false), moreN, if (moreN > 0 && moreT > 0) moreSt else null, moreT)
             }
         } finally {
             c.disconnect()

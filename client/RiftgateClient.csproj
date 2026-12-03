@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.17.7</Version>
+    <Version>1.17.8</Version>
     <Product>Riftgate Client</Product>
     <!-- 公開する exe に、作った PC のパス（ユーザー名を含む）が入らないように -->
     <DebugType>none</DebugType>
@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -33,6 +34,8 @@
     <EmbeddedResource Include="..\vendor\xray\geosite.dat" LogicalName="bin.geosite.dat" />
     <!-- 全局モード（TUN）用。Xray の公式パッケージに入っている、WireGuard LLC 署名のもの -->
     <EmbeddedResource Include="..\vendor\xray\wintun.dll" LogicalName="bin.wintun.dll" />
+    <!-- QR コード（「Android で使う」）。exe に埋め込み、実行時に読み込む（exe 1 つで配るため。ホストと同じもの） -->
+    <EmbeddedResource Include="$(NuGetPackageRoot)qrcoder\1.6.0\lib\net40\QRCoder.dll" LogicalName="lib.QRCoder.dll" />
   </ItemGroup>
 
 </Project>
