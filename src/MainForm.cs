@@ -205,7 +205,7 @@ namespace Riftgate
             btnDelete.SetBounds(158, 54, 150, 36);
             btnDelete.Click += (s, e) => DeleteServer();
             lnkChangeKey.SetBounds(0, 102, 200, 22);
-            lnkChangeKey.LinkClicked += (s, e) => { S.ApiKey = null; S.Save(); RefreshUi(); };
+            lnkChangeKey.LinkClicked += (s, e) => ChangeKey();
             lnkManual2.SetBounds(446, 102, 308, 22);
             lnkManual2.TextAlign = ContentAlignment.TopRight;
             lnkManual2.LinkClicked += (s, e) => UseManual();
@@ -603,7 +603,7 @@ namespace Riftgate
             m.Items.Add(new ToolStripSeparator());
             if (S.HasApiKey)
             {
-                m.Items.Add(L.T("API キーを変える"), null, (s, e) => { S.ApiKey = null; S.Save(); RefreshUi(); }).Enabled = idle;
+                m.Items.Add(L.T("API キーを変える"), null, (s, e) => ChangeKey()).Enabled = idle;
                 m.Items.Add(new ToolStripSeparator());
             }
             var del = m.Items.Add(manual ? L.T("サーバーを外す") : L.T("サーバーを消す"), null, (s, e) => DeleteServer());
@@ -787,10 +787,20 @@ namespace Riftgate
             Work(L.T("サーバーを作っています（5 分ほど）"), (p, ct) => relay.CreateOrRotate(p, ct), AfterServerChange);
         }
 
+        // 今のキーをこの PC から消して、キーを入れる欄に戻す（キーを控えていないと Vultr で作り直すことになるので、先に確かめる）
+        void ChangeKey()
+        {
+            if (busy) return;
+            if (MessageBox.Show(this,
+                L.T("今の API キーをこの PC から消して、新しいキーを入れる画面に戻ります。\nサーバーは消えずに動き続けます（料金もかかり続けます）。\n今のキーを控えていなければ、Vultr の画面で新しいキーを作って貼り付けてください。\n\n続けますか？"),
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            S.ApiKey = null; S.Save(); RefreshUi();
+        }
+
         void RotateServer()
         {
             if (MessageBox.Show(this,
-                L.T("新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nIP が変わるので、友達にはもう一度 QR コードを送る必要があります。\n\nIP を変えますか？"),
+                L.T("新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nそのときつないでいる友達のアプリは、自動で新しいサーバーに移ります。つないでいない友達には、もう一度 QR コードを送る必要があります。\n\nIP を変えますか？"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Work(L.T("IP を変えています（5 分ほど）"), (p, ct) => relay.CreateOrRotate(p, ct), AfterServerChange);
         }
@@ -799,7 +809,9 @@ namespace Riftgate
         {
             if (S.Current != null) { lastTest = "ok"; RefreshUi(); }
             if (S.Current != null && S.Friends.Count > 0)
-                MessageBox.Show(this, L.T("できました。IP が変わったので、友達に新しい QR コード（またはリンク）を送ってください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, relay.LastHandOff
+                    ? L.T("できました。つないでいた友達のアプリは、自動で新しいサーバーに移っています。\nつないでいなかった友達や、つながらなくなった友達には、新しい QR コード（またはリンク）を送ってください。")
+                    : L.T("できました。IP が変わったので、友達に新しい QR コード（またはリンク）を送ってください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         void UseManual()

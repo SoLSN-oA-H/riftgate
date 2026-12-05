@@ -58,6 +58,10 @@ class RiftVpnService : VpnService() {
         // 止めるのは自分が動かしたときだけ（登録のために画面側が動かした Xray を止めないように）
         @Volatile var xrayUp = false; private set
         private val lock = Any()
+        // 開始・停止の頼みの番号。開始の途中で停止（や次の開始）が来たら、古い開始は VPN を作らずにやめる
+        // （やめないと、画面は「切れた」なのに VPN だけが残り、Xray が動かずスマホの通信が全部止まる）
+        private val gen = java.util.concurrent.atomic.AtomicInteger()
+        private val startLock = Any()   // 開始は 1 つずつ
 
         fun start(ctx: Context) {
             val i = Intent(ctx, RiftVpnService::class.java).setAction(ACTION_START)
@@ -72,17 +76,18 @@ class RiftVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val my = gen.incrementAndGet()
         when (intent?.action) {
             ACTION_STOP -> { shutdown(); stopSelf(); return START_NOT_STICKY }
             else -> {
                 foreground()
-                Thread { begin() }.start()
+                Thread { synchronized(startLock) { if (my == gen.get()) begin(my) } }.start()
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun begin() {
+    private fun begin(my: Int) {
         lastError = null
         try {
             val prefs = Prefs(this)
@@ -106,14 +111,18 @@ class RiftVpnService : VpnService() {
             for (p in if (china) REAL_IP_APPS else listOf(PAYPAL)) try { b.addDisallowedApplication(p) } catch (e: PackageManager.NameNotFoundException) { }
             if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
             val pfd = b.establish() ?: throw Exception("VPN not permitted")
-            synchronized(this) { tun?.close(); tun = pfd }
             synchronized(lock) {
+                // 作っている間に停止（や次の開始）が来ていたら、作った VPN を閉じてやめる
+                if (my != gen.get()) { try { pfd.close() } catch (e: Exception) { }; return }
+                synchronized(this) { tun?.close(); tun = pfd }
+                if (xrayUp) { try { xraylib.Xraylib.stop() } catch (e: Throwable) { }; xrayUp = false }   // 前の開始の Xray（2 つ動かさない）
                 xraylib.Xraylib.start(XrayConfig.tun(link, port, place, countryIps), pfd.fd, assets.absolutePath)
                 xrayUp = true
+                httpPort = port
+                running = true
             }
-            httpPort = port
-            running = true
         } catch (e: Throwable) {
+            if (my != gen.get()) return   // もう新しい頼みが来ている（その頼みに任せる）
             lastError = e.message ?: e.toString()
             shutdown()
             stopSelf()
@@ -123,6 +132,7 @@ class RiftVpnService : VpnService() {
     private fun shutdown() {
         running = false
         synchronized(lock) {
+            running = false   // 開始が lock の中で true にした直後でも、ここで必ず false に戻す
             if (xrayUp) { try { xraylib.Xraylib.stop() } catch (e: Throwable) { }; xrayUp = false }
         }
         synchronized(this) { try { tun?.close() } catch (e: Exception) { }; tun = null }

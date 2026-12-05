@@ -71,8 +71,9 @@ namespace Riftgate
                         L.T("場所：") + Paths.SettingsFile,
                         "Riftgate", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                     if (ans != DialogResult.Yes) return;
+                    var uk = Settings.SalvageUpdateKey();   // 署名の鍵は VPS に無いので、壊れたファイルから拾えるなら拾う
                     Settings.QuarantineBroken();
-                    new Settings { RecoveryPending = true }.Save();
+                    new Settings { RecoveryPending = true, UpdateKeyProtected = uk?.Item1, UpdatePublicKey = uk?.Item2 }.Save();
                     form = new MainForm(false);
                 }
                 Application.Run(form);
