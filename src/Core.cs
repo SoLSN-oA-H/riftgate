@@ -350,6 +350,32 @@ namespace Riftgate
             catch { return null; }
         }
 
+        // 壊れた設定ファイル（または予備）から、更新の署名の鍵だけを拾う。
+        // この鍵は VPS の控えに入れていないので、ここで拾えないと復元後に新しい鍵になり、
+        // 友達の今のリンク（古い公開鍵）では更新や IP 変更の署名を確かめられなくなる。
+        // 同じファイルから読んだ秘密鍵と公開鍵が組になっているときだけ返す
+        public static Tuple<string, string> SalvageUpdateKey()
+        {
+            foreach (var path in new[] { Paths.SettingsFile, BackupFile })
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    var text = File.ReadAllText(path);
+                    var mp = System.Text.RegularExpressions.Regex.Match(text, "\"UpdateKeyProtected\"\\s*:\\s*\"([A-Za-z0-9+/=]{16,})\"");
+                    var mk = System.Text.RegularExpressions.Regex.Match(text, "\"UpdatePublicKey\"\\s*:\\s*\"([A-Za-z0-9_-]{40,200})\"");
+                    if (!mp.Success || !mk.Success) continue;
+                    var priv = Secret.Unprotect(mp.Groups[1].Value);
+                    if (priv == null) continue;
+                    using (var key = CngKey.Import(Convert.FromBase64String(priv), CngKeyBlobFormat.EccPrivateBlob))
+                        if (UpdateSign.B64Url(key.Export(CngKeyBlobFormat.EccPublicBlob)) != mk.Groups[1].Value) continue;
+                    return Tuple.Create(mp.Groups[1].Value, mk.Groups[1].Value);
+                }
+                catch (Exception ex) { Log.Write(L.T("署名の鍵を拾えませんでした: ") + ex.Message); }
+            }
+            return null;
+        }
+
         // 壊れた設定ファイルを別名にして残す（消さない）
         public static void QuarantineBroken()
         {

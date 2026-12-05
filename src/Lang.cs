@@ -35,6 +35,11 @@ namespace Riftgate
 
         static readonly Dictionary<string, string> Zh = new Dictionary<string, string>
         {
+            ["署名の鍵を拾えませんでした: "] = "无法取回签名密钥: ",
+            ["\n\n※ 更新の署名の鍵は戻せませんでした（この鍵はサーバーの控えに入れていません）。友達のアプリの自動更新と、サーバーを替えたときの自動の切り替えは、友達に新しいリンク（QR コード）を送り直すまで働きません。"] = "\n\n※ 无法恢复更新签名密钥（此密钥不保存在服务器的备份中）。在向朋友重新发送新链接（二维码）之前，朋友应用的自动更新以及更换服务器时的自动切换将不起作用。",
+            ["新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nそのときつないでいる友達のアプリは、自動で新しいサーバーに移ります。つないでいない友達には、もう一度 QR コードを送る必要があります。\n\nIP を変えますか？"] = "将创建新服务器并删除当前服务器（约 5 分钟）。\n届时已连接的朋友应用会自动转到新服务器。未连接的朋友需要重新发送二维码。\n\n要更换 IP 吗？",
+            ["できました。つないでいた友達のアプリは、自動で新しいサーバーに移っています。\nつないでいなかった友達や、つながらなくなった友達には、新しい QR コード（またはリンク）を送ってください。"] = "完成。已连接的朋友应用已自动转到新服务器。\n请向未连接的朋友或无法连接的朋友发送新的二维码（或链接）。",
+            ["今の API キーをこの PC から消して、新しいキーを入れる画面に戻ります。\nサーバーは消えずに動き続けます（料金もかかり続けます）。\n今のキーを控えていなければ、Vultr の画面で新しいキーを作って貼り付けてください。\n\n続けますか？"] = "将从此电脑删除当前的 API 密钥，并返回输入新密钥的画面。\n服务器不会被删除，会继续运行（费用也会继续产生）。\n如果没有保存当前密钥，请在 Vultr 页面创建新密钥并粘贴。\n\n要继续吗？",
             ["タイムアウト"] = "超时",
             ["お願いの確認に失敗: "] = "检查请求失败: ",
             ["通信量の確認に失敗: "] = "检查流量失败: ",
@@ -138,7 +143,6 @@ namespace Riftgate
             ["サーバーを作る場所を選んでください。"] = "请选择创建服务器的地区。",
             ["{0} に VPS を 1 台作ります。\n料金は Vultr から請求されます（月 {1} ドルほど。使った時間の分だけ）。\n\n作りますか？"] = "将在 {0} 创建 1 台 VPS。\n费用由 Vultr 收取（每月约 {1} 美元，按使用时间计费）。\n\n要创建吗？",
             ["サーバーを作っています（5 分ほど）"] = "正在创建服务器（约 5 分钟）",
-            ["新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nIP が変わるので、友達にはもう一度 QR コードを送る必要があります。\n\nIP を変えますか？"] = "将创建新服务器并删除现在的服务器（约 5 分钟）。\nIP 会改变，需要重新给朋友发送二维码。\n\n要更换 IP 吗？",
             ["IP を変えています（5 分ほど）"] = "正在更换 IP（约 5 分钟）",
             ["できました。IP が変わったので、友達に新しい QR コード（またはリンク）を送ってください。"] = "完成了。IP 已改变，请给朋友发送新的二维码（或链接）。",
             ["サーバーを設定しています（5 分ほど）"] = "正在设置服务器（约 5 分钟）",
@@ -486,6 +490,11 @@ namespace Riftgate
 
         static readonly Dictionary<string, string> En = new Dictionary<string, string>
         {
+            ["署名の鍵を拾えませんでした: "] = "Could not salvage the signing key: ",
+            ["\n\n※ 更新の署名の鍵は戻せませんでした（この鍵はサーバーの控えに入れていません）。友達のアプリの自動更新と、サーバーを替えたときの自動の切り替えは、友達に新しいリンク（QR コード）を送り直すまで働きません。"] = "\n\n* The update signing key could not be restored (it is not stored in the server backup). Automatic updates of your friends' apps, and automatic switching when you change servers, won't work until you send your friends a new link (QR code).",
+            ["新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nそのときつないでいる友達のアプリは、自動で新しいサーバーに移ります。つないでいない友達には、もう一度 QR コードを送る必要があります。\n\nIP を変えますか？"] = "This creates a new server and deletes the current one (about 5 minutes).\nFriend apps that are connected at that time move to the new server automatically. Friends who aren't connected will need a new QR code.\n\nChange the IP?",
+            ["できました。つないでいた友達のアプリは、自動で新しいサーバーに移っています。\nつないでいなかった友達や、つながらなくなった友達には、新しい QR コード（またはリンク）を送ってください。"] = "Done. Friend apps that were connected have moved to the new server automatically.\nSend a new QR code (or link) to friends who weren't connected or can no longer connect.",
+            ["今の API キーをこの PC から消して、新しいキーを入れる画面に戻ります。\nサーバーは消えずに動き続けます（料金もかかり続けます）。\n今のキーを控えていなければ、Vultr の画面で新しいキーを作って貼り付けてください。\n\n続けますか？"] = "This removes the current API key from this PC and returns to the screen for entering a new key.\nThe server is not deleted and keeps running (and keeps being billed).\nIf you haven't kept a copy of the current key, create a new key on the Vultr site and paste it.\n\nContinue?",
             ["タイムアウト"] = "timed out",
             ["お願いの確認に失敗: "] = "Failed to check requests: ",
             ["通信量の確認に失敗: "] = "Failed to check traffic: ",
@@ -589,7 +598,6 @@ namespace Riftgate
             ["サーバーを作る場所を選んでください。"] = "Please choose where to create the server.",
             ["{0} に VPS を 1 台作ります。\n料金は Vultr から請求されます（月 {1} ドルほど。使った時間の分だけ）。\n\n作りますか？"] = "Create one VPS in {0}.\nVultr bills you for it (about ${1}/month, only for the time used).\n\nCreate it?",
             ["サーバーを作っています（5 分ほど）"] = "Creating the server (about 5 min)",
-            ["新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nIP が変わるので、友達にはもう一度 QR コードを送る必要があります。\n\nIP を変えますか？"] = "A new server will be created and the current one deleted (about 5 min).\nThe IP changes, so you'll need to send friends a new QR code.\n\nChange the IP?",
             ["IP を変えています（5 分ほど）"] = "Changing the IP (about 5 min)",
             ["できました。IP が変わったので、友達に新しい QR コード（またはリンク）を送ってください。"] = "Done. The IP has changed, so send your friends a new QR code (or link).",
             ["サーバーを設定しています（5 分ほど）"] = "Setting up the server (about 5 min)",
@@ -937,6 +945,11 @@ namespace Riftgate
 
         static readonly Dictionary<string, string> Ko = new Dictionary<string, string>
         {
+            ["署名の鍵を拾えませんでした: "] = "서명 키를 되살리지 못했습니다: ",
+            ["\n\n※ 更新の署名の鍵は戻せませんでした（この鍵はサーバーの控えに入れていません）。友達のアプリの自動更新と、サーバーを替えたときの自動の切り替えは、友達に新しいリンク（QR コード）を送り直すまで働きません。"] = "\n\n※ 업데이트 서명 키는 복원하지 못했습니다(이 키는 서버 백업에 넣지 않습니다). 친구에게 새 링크(QR 코드)를 다시 보낼 때까지 친구 앱의 자동 업데이트와 서버를 바꿀 때의 자동 전환은 작동하지 않습니다.",
+            ["新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nそのときつないでいる友達のアプリは、自動で新しいサーバーに移ります。つないでいない友達には、もう一度 QR コードを送る必要があります。\n\nIP を変えますか？"] = "새 서버를 만들고 지금 서버를 지웁니다(5분 정도).\n그때 연결되어 있는 친구 앱은 자동으로 새 서버로 옮겨 갑니다. 연결되어 있지 않은 친구에게는 QR 코드를 다시 보내야 합니다.\n\nIP를 바꿀까요?",
+            ["できました。つないでいた友達のアプリは、自動で新しいサーバーに移っています。\nつないでいなかった友達や、つながらなくなった友達には、新しい QR コード（またはリンク）を送ってください。"] = "완료했습니다. 연결되어 있던 친구 앱은 자동으로 새 서버로 옮겨 갔습니다.\n연결되어 있지 않았던 친구나 연결되지 않게 된 친구에게는 새 QR 코드(또는 링크)를 보내 주세요.",
+            ["今の API キーをこの PC から消して、新しいキーを入れる画面に戻ります。\nサーバーは消えずに動き続けます（料金もかかり続けます）。\n今のキーを控えていなければ、Vultr の画面で新しいキーを作って貼り付けてください。\n\n続けますか？"] = "지금 API 키를 이 PC에서 지우고, 새 키를 넣는 화면으로 돌아갑니다.\n서버는 지워지지 않고 계속 동작합니다(요금도 계속 나갑니다).\n지금 키를 따로 적어 두지 않았다면, Vultr 화면에서 새 키를 만들어 붙여 넣어 주세요.\n\n계속할까요?",
             ["タイムアウト"] = "시간 초과",
             ["お願いの確認に失敗: "] = "요청 확인 실패: ",
             ["通信量の確認に失敗: "] = "통신량 확인 실패: ",
@@ -1040,7 +1053,6 @@ namespace Riftgate
             ["サーバーを作る場所を選んでください。"] = "서버를 만들 지역을 고르세요.",
             ["{0} に VPS を 1 台作ります。\n料金は Vultr から請求されます（月 {1} ドルほど。使った時間の分だけ）。\n\n作りますか？"] = "{0}에 VPS를 1대 만듭니다.\n요금은 Vultr에서 청구됩니다(월 약 {1}달러, 사용한 시간만큼).\n\n만들까요?",
             ["サーバーを作っています（5 分ほど）"] = "서버를 만드는 중(약 5분)",
-            ["新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nIP が変わるので、友達にはもう一度 QR コードを送る必要があります。\n\nIP を変えますか？"] = "새 서버를 만들고 지금 서버를 지웁니다(약 5분).\nIP가 바뀌므로 친구에게 QR 코드를 다시 보내야 합니다.\n\nIP를 바꿀까요?",
             ["IP を変えています（5 分ほど）"] = "IP를 바꾸는 중(약 5분)",
             ["できました。IP が変わったので、友達に新しい QR コード（またはリンク）を送ってください。"] = "완료했습니다. IP가 바뀌었으니 친구에게 새 QR 코드(또는 링크)를 보내 주세요.",
             ["サーバーを設定しています（5 分ほど）"] = "서버를 설정하는 중(약 5분)",

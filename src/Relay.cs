@@ -82,14 +82,23 @@ namespace Riftgate
                         Thread.Sleep(1200);
                         try
                         {
-                            // 家から出る道を試すときは、家から出すサイト（YouTube）の確認用のページ（VPS は家から出すサイトだけを家へ回すため）
+                            // 家から出る道を試すときは、家から出すサイトを開く（VPS は家から出すサイトだけを家へ回すため。
+                            // ほかのサイトでは VPS から直接出てしまい、家の道を試せない）。YouTube があれば確認用のページ、
+                            // 無ければ一覧の最初のサイトの入口で、返事が来れば（中身や番号は問わない）通れたとする
                             bool ytHome = viaHome && S.HomeSiteList.Any(d => d == "youtube.com" || d == "www.youtube.com");
-                            var req = (HttpWebRequest)WebRequest.Create(ytHome ? "https://www.youtube.com/generate_204" : "https://www.gstatic.com/generate_204");
+                            string anyHome = viaHome && !ytHome ? S.HomeSiteList.FirstOrDefault() : null;
+                            var req = (HttpWebRequest)WebRequest.Create(ytHome ? "https://www.youtube.com/generate_204"
+                                : anyHome != null ? "https://" + anyHome + "/" : "https://www.gstatic.com/generate_204");
                             req.Proxy = new WebProxy("127.0.0.1", port) { Credentials = new NetworkCredential(user, pass) };
                             req.Timeout = 15000;
                             req.ReadWriteTimeout = 15000;
-                            using (var res = (HttpWebResponse)req.GetResponse())
-                                if ((int)res.StatusCode == 204) return true;
+                            req.AllowAutoRedirect = false;   // ほかのサイトへ飛ばされると、そこは VPS から出てしまう
+                            try
+                            {
+                                using (var res = (HttpWebResponse)req.GetResponse())
+                                    if ((int)res.StatusCode == 204 || anyHome != null) return true;
+                            }
+                            catch (WebException wex) when (anyHome != null && wex.Response != null) { wex.Response.Dispose(); return true; }
                         }
                         catch (Exception ex) { Log.Write(L.F("接続テスト失敗（{0} 回目）: {1}", t + 1, ex.Message)); }
                     }
@@ -134,6 +143,7 @@ namespace Riftgate
         public void CreateOrRotate(Action<string> progress, CancellationToken ct)
         {
             if (!Ssh.Available) throw new Exception(L.T("Windows の OpenSSH クライアントが見つかりません（設定 → システム → オプション機能 で「OpenSSH クライアント」を追加してください）。"));
+            LastHandOff = false;
             var v = new Vultr(S.ApiKey);
             progress(L.T("準備中…"));
             v.CheckKey();
@@ -212,7 +222,8 @@ namespace Riftgate
             Ssh.PinHosts(KnownServers());
         }
 
-        public const int HandOffSeconds = 90;   // 友達のアプリは 1 分ごとにお知らせ係に聞くので、それより少し長く待つ
+        public const int HandOffSeconds = 90;
+        public bool LastHandOff { get; private set; }   // 直前の IP の変更で、古いサーバーに友達用の新しいリンクを置けたか   // 友達のアプリは 1 分ごとにお知らせ係に聞くので、それより少し長く待つ
 
         // 今つないでいる友達のアプリを、新しいサーバーへ移す。古いサーバーに「新しいリンク + この PC の署名」を置いて、
         // 少し待ってから消す（Vultr は 1 時間単位の料金なので、待っても料金は増えない）。つないでいない友達には、リンクを送り直す
@@ -230,6 +241,7 @@ namespace Riftgate
                     map[f.Uuid] = new Dictionary<string, object> { ["link"] = link, ["sig"] = UpdateSign.SignMove(S, f.Uuid, link) };
                 }
                 Ssh.PlaceMove(old.Ip, Json.Write(map));
+                LastHandOff = true;
                 Log.Write(L.T("古いサーバーに、友達のアプリ用の新しいリンクを置きました"));
                 progress(L.F("友達のアプリが新しいサーバーに移るのを待っています（{0} 秒）…", HandOffSeconds));
                 ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(HandOffSeconds));
@@ -1114,6 +1126,9 @@ namespace Riftgate
                 note = v == null ? L.T("今月の使用量：サーバーの控えの数字のままです。") : L.T("今月の使用量：Vultr から読めなかったので、サーバーの控えの数字のままです。");
             }
 
+            // 署名の鍵（壊れたファイルから拾えなかったとき）は新しくなるので、友達の古いリンクの公開鍵と合わなくなる
+            bool keyLost = S.Friends.Count > 0 && !string.IsNullOrEmpty(b.UpdatePublicKey) &&
+                           (b.UpdatePublicKey != S.UpdatePublicKey || Secret.Unprotect(S.UpdateKeyProtected) == null);
             S.RecoveryPending = false;
             S.Save();
             progress(L.T("サーバーの設定を新しい ID で書き直しています…"));
@@ -1124,6 +1139,7 @@ namespace Riftgate
             return L.F("復元しました。\n\nサーバー：{0}\n友達：{1} 人（リンクはそのまま使えます）\n", inst.Ip, S.Friends.Count) + note +
                    (S.Friends.Count > 0 && S.Friends.All(f => f.Name.StartsWith(L.T("友達"))) ? L.T("\n友達の名前は戻せなかったので「友達1」などにしています。") : "") +
                    L.T("\n\n友達の一覧に、知らない人が入っていないか確認してください。") +
+                   (keyLost ? L.T("\n\n※ 更新の署名の鍵は戻せませんでした（この鍵はサーバーの控えに入れていません）。友達のアプリの自動更新と、サーバーを替えたときの自動の切り替えは、友達に新しいリンク（QR コード）を送り直すまで働きません。") : "") +
                    (ok ? "" : L.T("\n\n※ 接続テストには失敗しました。「接続テスト」でもう一度試してください。"));
         }
 
