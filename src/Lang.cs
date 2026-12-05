@@ -35,6 +35,7 @@ namespace Riftgate
 
         static readonly Dictionary<string, string> Zh = new Dictionary<string, string>
         {
+            ["タイムアウト"] = "超时",
             ["お願いの確認に失敗: "] = "检查请求失败: ",
             ["通信量の確認に失敗: "] = "检查流量失败: ",
             ["名前"] = "名字",
@@ -485,6 +486,7 @@ namespace Riftgate
 
         static readonly Dictionary<string, string> En = new Dictionary<string, string>
         {
+            ["タイムアウト"] = "timed out",
             ["お願いの確認に失敗: "] = "Failed to check requests: ",
             ["通信量の確認に失敗: "] = "Failed to check traffic: ",
             ["名前"] = "Name",
@@ -935,6 +937,7 @@ namespace Riftgate
 
         static readonly Dictionary<string, string> Ko = new Dictionary<string, string>
         {
+            ["タイムアウト"] = "시간 초과",
             ["お願いの確認に失敗: "] = "요청 확인 실패: ",
             ["通信量の確認に失敗: "] = "통신량 확인 실패: ",
             ["名前"] = "이름",

@@ -872,6 +872,8 @@ class MainActivity : Activity() {
                 if (n != null && n.code > Update.current(this)) ui.post { if (upd != n) { upd = n; if (!updBusy) updText = null }; refresh() }
             }
             val u = Net.usage(port, l.id) ?: return@Thread
+            // ホストが IP を変えた：古いサーバーに置かれた新しいリンク（ホストの PC の鍵で署名を確かめたもの）に入れ替えて、つなぎ直す
+            val moveTo = Update.move(l, u.moveLink, u.moveSig)
             // 国の判定をまだ知らせていなければ、使用量を読むついでに知らせる（届かなければ次に読むときにもう一度）
             val dev = prefs.deviceFor(l.id)
             val place = prefs.lastPlace
@@ -906,23 +908,36 @@ class MainActivity : Activity() {
             // 画面を見ていないとき（裏に回している間）は返事を消さない（次に開いたときに出す）
             val more = if (shown) moreAnswerOnce(l, u)?.takeIf { it.first != "wait" } else null
             ui.post {
+                // 古いサーバーはこのあと消されるので、ほかのことより先に移る（まだ同じリンクを使っているときだけ）
+                if (moveTo != null && u.moveLink != null && state == "on" && VlessLink.parse(prefs.link)?.host == l.host) {
+                    android.util.Log.i("Riftgate", "server moved: reconnecting with the new link")
+                    prefs.link = u.moveLink
+                    usage = null
+                    reconnect()
+                    return@post
+                }
                 usage = u
                 // 台数のお願いに返事があった：1 回だけ知らせる
                 if (more != null) android.widget.Toast.makeText(this, moreText(more), android.widget.Toast.LENGTH_LONG).show()
                 // 知らせた直後：サーバーはすぐ送り元の IP で国を決めるので、4 秒後と 12 秒後に読み直して確かめる
                 if (reported) for (ms in longArrayOf(4000, 12000)) ui.postDelayed({ if (state == "on") loadUsage() }, ms)
                 if (changed && state == "on") {
-                    RiftVpnService.stop(this); state = "connecting"; latency = 0; refresh()
-                    // 前の VPN が止まってから（止まる前の「動いている」を新しいつながりと取り違えないように）
-                    Thread {
-                        val until = System.currentTimeMillis() + 5000
-                        while (RiftVpnService.running && System.currentTimeMillis() < until) Thread.sleep(100)
-                        ui.post { if (state == "connecting") { state = "off"; begin() } }
-                    }.start()
+                    reconnect()
                     return@post
                 }
                 refresh()
             }
+        }.start()
+    }
+
+    // 中継を止めて、つなぎ直す（国の決まりが変わった・ホストが IP を変えたとき）
+    private fun reconnect() {
+        RiftVpnService.stop(this); state = "connecting"; latency = 0; refresh()
+        // 前の VPN が止まってから（止まる前の「動いている」を新しいつながりと取り違えないように）
+        Thread {
+            val until = System.currentTimeMillis() + 5000
+            while (RiftVpnService.running && System.currentTimeMillis() < until) Thread.sleep(100)
+            ui.post { if (state == "connecting") { state = "off"; begin() } }
         }.start()
     }
 }

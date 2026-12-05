@@ -1100,7 +1100,7 @@ namespace RiftgateClient
                 {
                     var bytes = new byte[st.Length];
                     int read = 0;
-                    while (read < bytes.Length) read += st.Read(bytes, read, bytes.Length - read);
+                    while (read < bytes.Length) { int n = st.Read(bytes, read, bytes.Length - read); if (n <= 0) throw new EndOfStreamException(); read += n; }
                     var path = Path.Combine(Dir, name);
                     if (File.Exists(path) && Sha(File.ReadAllBytes(path)) == Sha(bytes)) continue;
                     KillStale();

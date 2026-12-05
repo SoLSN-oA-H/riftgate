@@ -106,6 +106,18 @@ object Update {
         false
     }
 
+    // ホストが IP を変えたとき、古いサーバーに置いていく新しいリンク（Windows 版の client/Core.cs の Info.Move と同じ決まり）。
+    // ホストの PC の鍵（rk）で署名（"riftgate-move\n" + ID + "\n" + リンク）を確かめ、
+    // 自分の ID と rk が同じで、行き先だけが違うものだけを使う（サーバーが乗っ取られても、偽の行き先には変えられない）。使えなければ null
+    fun move(cur: VlessLink, link: String?, sig: String?): VlessLink? {
+        val rk = cur.rk ?: return null
+        if (link == null || sig == null || link.length > 2000 || !Regex("^[A-Za-z0-9_-]{40,200}$").matches(sig)) return null
+        val next = VlessLink.parse(link) ?: return null
+        if (!next.id.equals(cur.id, ignoreCase = true) || next.rk != rk) return null
+        if (next.host == cur.host && next.port == cur.port) return null
+        return if (verify(rk, "riftgate-move\n${next.id}\n$link", sig)) next else null
+    }
+
     fun file(ctx: Context) = File(ctx.cacheDir, "update.apk")
 
     private fun sha(f: File): String {

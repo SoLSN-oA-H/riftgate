@@ -22,7 +22,7 @@ namespace Riftgate
             {
                 var bytes = new byte[st.Length];
                 int read = 0;
-                while (read < bytes.Length) read += st.Read(bytes, read, bytes.Length - read);
+                while (read < bytes.Length) { int n = st.Read(bytes, read, bytes.Length - read); if (n <= 0) throw new Exception(L.T("xray.exe の展開に失敗しました")); read += n; }
                 var want = Sha256(bytes);
                 if (File.Exists(ExePath) && Sha256(File.ReadAllBytes(ExePath)) == want) return;
                 KillStale();
@@ -60,9 +60,11 @@ namespace Riftgate
             };
             using (var p = Process.Start(psi))
             {
-                var o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+                // エラー出力は別に読む（順番に読むと、エラー出力がいっぱいになったときに xray と互いに待ち合って止まるため）
+                var err = System.Threading.Tasks.Task.Run(() => p.StandardError.ReadToEnd());
+                var o = p.StandardOutput.ReadToEnd();
                 p.WaitForExit();
-                return o;
+                return o + err.Result;
             }
         }
 
