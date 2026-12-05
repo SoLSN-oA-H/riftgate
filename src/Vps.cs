@@ -2256,7 +2256,7 @@ WantedBy=multi-user.target
                 var errTask = System.Threading.Tasks.Task.Run(() => ReadCapped(p.StandardError, p));
                 if (stdin != null) p.StandardInput.BaseStream.Write(stdin, 0, stdin.Length);
                 p.StandardInput.Close();
-                if (!p.WaitForExit(timeoutSec * 1000)) { try { p.Kill(); } catch { } return Tuple.Create(-1, "タイムアウト"); }
+                if (!p.WaitForExit(timeoutSec * 1000)) { try { p.Kill(); } catch { } return Tuple.Create(-1, L.T("タイムアウト")); }
                 return Tuple.Create(p.ExitCode, (outTask.Result + errTask.Result).Trim());
             }
         }

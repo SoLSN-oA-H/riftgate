@@ -16,7 +16,8 @@ import java.util.TimeZone
 data class Usage(val used: Long, val cap: Long, val updated: Date?, val max: Int = -1, val devices: List<Net.Dev>? = null, val now: Date? = null,
                  val region: String? = null,   // ホストが決めた「友達がいる国」（auto / none / 国のコード。古いサーバーの cn / other は CN / none に。無ければ null）
                  val moreOk: Boolean = false,   // デバイスの数を増やすよう頼めるか（ホストが決める。古いサーバーなら false）
-                 val moreN: Int = 0, val moreSt: String? = null, val moreT: Long = 0)   // 台数のお願いへのホストの返事（n 台・wait / yes / no・お願いの時刻。無ければ moreSt は null）
+                 val moreN: Int = 0, val moreSt: String? = null, val moreT: Long = 0,   // 台数のお願いへのホストの返事（n 台・wait / yes / no・お願いの時刻。無ければ moreSt は null）
+                 val moveLink: String? = null, val moveSig: String? = null)   // ホストが IP を変えたとき、古いサーバーに置いていく新しいリンクと署名（確かめるのは Update.move）
 
 object Net {
     internal fun open(port: Int, url: String, timeoutMs: Int): HttpURLConnection {
@@ -302,7 +303,9 @@ object Net {
                            if (o.has("list")) devs(o, "list") else null, utc(o.optString("now")),
                            o.optString("place").takeIf { it == "auto" || it == "none" || Place.isCode(it) }
                                ?: when (o.optString("region")) { "cn" -> "CN"; "other" -> "none"; "auto" -> "auto"; else -> null },
-                           o.optBoolean("more_ok", false), moreN, if (moreN > 0 && moreT > 0) moreSt else null, moreT)
+                           o.optBoolean("more_ok", false), moreN, if (moreN > 0 && moreT > 0) moreSt else null, moreT,
+                           o.optJSONObject("move")?.optString("link")?.takeIf { it.isNotEmpty() && it.length <= 2000 },
+                           o.optJSONObject("move")?.optString("sig")?.takeIf { it.isNotEmpty() && it.length <= 200 })
             }
         } finally {
             c.disconnect()

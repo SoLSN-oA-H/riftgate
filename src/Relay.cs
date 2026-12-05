@@ -722,9 +722,9 @@ namespace Riftgate
             ["seen"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),   // この PC が動いているか（友達のアプリに見せる）
             ["region"] = Settings.LegacyRegion(S.RegionCode),   // 前の版の友達のアプリ用（auto / cn / other）
             ["place"] = S.RegionCode,   // 友達がいる国（auto / none / 国のコード。友達のアプリが、その国のサイトなどを直接つなぐのに使う）
-            ["waiting"] = S.HomeQueue().Count,
+            ["waiting"] = S.HomeQueue().Count,   // 順番待ちの人数（家から出している友達のアプリに「待っている人がいる」と見せる）
             ["home_sites"] = S.HomeSiteList.ToList(),   // 友達のアプリが「どのアプリのどのサイトを動画用の ID で送るか」に使う
-            ["home_apps"] = S.HomeAppList.ToList(),   // 順番待ちの人数（家から出している友達のアプリに「待っている人がいる」と見せる）
+            ["home_apps"] = S.HomeAppList.ToList(),
             ["month"] = S.UsageMonth ?? Settings.ThisMonth,
             ["cap"] = S.AutoCapBytes(),
             ["caps"] = S.Friends.ToDictionary(f => f.Uuid, f => (object)S.CapBytes(f)),   // 友達ごとの上限（手で決めた人も、自動の人も）
@@ -887,7 +887,7 @@ namespace Riftgate
             {
                 Log.Write(L.T("通信量の読み取りに失敗: ") + ex.Message);
                 // 家の IP が変わって SSH が閉じられているかもしれないので、ファイアウォールを直す
-                if (S.HasApiKey && S.Current != null && !S.Current.Manual && (ex.Message.Contains("timed out") || ex.Message.Contains("タイムアウト")))
+                if (S.HasApiKey && S.Current != null && !S.Current.Manual && (ex.Message.Contains("timed out") || ex.Message.Contains("タイムアウト") || ex.Message.Contains(L.T("タイムアウト"))))
                     try { EnsureFirewall(new Vultr(S.ApiKey)); } catch (Exception fe) { Log.Write(L.T("ファイアウォールの更新に失敗: ") + fe.Message); }
             }
         }

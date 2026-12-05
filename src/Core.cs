@@ -518,7 +518,7 @@ namespace Riftgate
                 if (st == null) return null;
                 var b = new byte[st.Length];
                 int read = 0;
-                while (read < b.Length) read += st.Read(b, read, b.Length - read);
+                while (read < b.Length) { int n = st.Read(b, read, b.Length - read); if (n <= 0) return null; read += n; }
                 return b;
             }
         }
@@ -544,7 +544,7 @@ namespace Riftgate
         public static string Version { get { Load(); return version; } }
     }
 
-    // この exe に埋め込んだ Android の友達用アプリ（androiduild.ps1 -Release が署名したもの。版は「versionCode versionName」）
+    // この exe に埋め込んだ Android の友達用アプリ（android\build.ps1 -Release が署名したもの。版は「versionCode versionName」）
     static class AndroidPackage
     {
         static bool loaded;
