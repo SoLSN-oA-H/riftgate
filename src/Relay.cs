@@ -232,7 +232,7 @@ namespace Riftgate
             if (string.IsNullOrEmpty(S.UpdatePublicKey) || S.Friends.Count == 0 || string.IsNullOrEmpty(old.Ip)) return;
             try
             {
-                progress(L.T("友達のアプリに、新しいサーバーを知らせています…"));
+                progress(L.T("利用者のアプリに、新しいサーバーを知らせています…"));
                 if (old.InfoVersion < CloudInit.InfoVersion) { Ssh.InstallInfo(old.Ip); old.InfoVersion = CloudInit.InfoVersion; S.Save(); }
                 var map = new Dictionary<string, object>();
                 foreach (var f in S.Friends)
@@ -242,12 +242,12 @@ namespace Riftgate
                 }
                 Ssh.PlaceMove(old.Ip, Json.Write(map));
                 LastHandOff = true;
-                Log.Write(L.T("古いサーバーに、友達のアプリ用の新しいリンクを置きました"));
-                progress(L.F("友達のアプリが新しいサーバーに移るのを待っています（{0} 秒）…", HandOffSeconds));
+                Log.Write(L.T("旧サーバーに利用者用アプリ向けの新しいリンクを保存しました"));
+                progress(L.F("利用者のアプリが新しいサーバーに移るのを待っています（{0} 秒）…", HandOffSeconds));
                 ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(HandOffSeconds));
                 TryPoll(old.Ip);   // 待っている間に古いサーバーで使った分も数える
             }
-            catch (Exception ex) { Log.Write(L.T("友達のアプリに新しいサーバーを知らせられませんでした: ") + ex.Message); }
+            catch (Exception ex) { Log.Write(L.T("利用者のアプリに新しいサーバーを知らせられませんでした: ") + ex.Message); }
         }
 
         // 自分で用意したサーバー（Oracle の無料枠など）を、Vultr と同じ形に設定する。
@@ -633,19 +633,19 @@ namespace Riftgate
                 if (!S.MoreAllowedFor(f))
                 {
                     f.MoreSt = "no";
-                    Log.Write(L.F("「{0}」からの、デバイスの数を {1} 台にするお願いを断りました（許可していないため）", f.Name, n));
+                    Log.Write(L.F("「{0}」からの、デバイス数の上限を {1} 台にする申請を拒否しました（申請を許可していないため）", f.Name, n));
                 }
                 else if (cur == 0 || n <= cur)
                     f.MoreSt = "yes";   // もうその数まで使える
                 else if (held)
                 {
                     f.MoreSt = "no";
-                    Log.Write(L.F("「{0}」からの、デバイスの数を {1} 台にするお願いを断りました（1 時間以内に断ったため）", f.Name, n));
+                    Log.Write(L.F("「{0}」からの、デバイス数の上限を {1} 台にする申請を拒否しました（1 時間以内に拒否済みのため）", f.Name, n));
                 }
                 else
                 {
                     f.MoreSt = "wait";
-                    Log.Write(L.F("「{0}」が、デバイスの数を {1} 台から {2} 台に増やしてほしいと頼んでいます", f.Name, cur, n));
+                    Log.Write(L.F("「{0}」から、デバイス数の上限を {1} 台から {2} 台に引き上げる申請が届きました", f.Name, cur, n));
                     MoreAsked?.Invoke(f);
                 }
             }
@@ -669,7 +669,7 @@ namespace Riftgate
                 if (cur > 0 && n > cur && n <= Settings.MaxMoreDevices)
                 {
                     f.MaxDevices = n == Settings.DefaultMaxDevices ? (int?)null : n;
-                    Log.Write(L.F("「{0}」のお願いで、デバイスの数を {1} 台にしました", f.Name, n));
+                    Log.Write(L.F("「{0}」からの申請を承認し、デバイス数の上限を {1} 台に設定しました", f.Name, n));
                 }
                 if (same || (f.MoreSt == "wait" && f.MoreN <= Settings.MaxDevicesOf(f))) f.MoreSt = "yes";
             }
@@ -679,7 +679,7 @@ namespace Riftgate
                 // もっと多い台数の頼みは、まだ見せていないので断らず、また聞く
                 f.MoreSt = "no";
                 if (hold) f.MoreNoAt = DateTime.UtcNow.ToString("o");
-                Log.Write(L.F("「{0}」からの、デバイスの数を {1} 台にするお願いを断りました", f.Name, f.MoreN));
+                Log.Write(L.F("「{0}」からの、デバイス数の上限を {1} 台にする申請を拒否しました", f.Name, f.MoreN));
             }
         }
 
@@ -829,7 +829,7 @@ namespace Riftgate
                     srv.ClientSha = null;   // 新しい鍵で署名し直す
                     srv.AndroidSha = null;
                     S.Save();
-                    Log.Write(L.T("友達用アプリの更新に使う署名の鍵を作りました（友達のリンクに入ります）"));
+                    Log.Write(L.T("利用者用アプリの更新に使う署名の鍵を作りました（利用者のリンクに入ります）"));
                 }
                 var sha = ClientPackage.Sha;
                 // 署名した鍵が変わったら置き直す（記録は「SHA-256 + 公開鍵」で持つ）
@@ -838,11 +838,11 @@ namespace Riftgate
                 {
                     var bytes = ClientPackage.Bytes();
                     var sig = UpdateSign.Sign(S, ClientPackage.Version, sha, bytes.Length);
-                    Log.Write(L.F("友達用アプリ（{0}）をサーバーに置いています…", ClientPackage.Version));
+                    Log.Write(L.F("利用者用アプリ（{0}）をサーバーにアップロードしています…", ClientPackage.Version));
                     Ssh.UploadClient(ip, bytes, sha, ClientPackage.Version, sig);
                     srv.ClientSha = mark;
                     S.Save();
-                    Log.Write(L.F("友達用アプリ（{0}）をサーバーに置きました", ClientPackage.Version));
+                    Log.Write(L.F("利用者用アプリ（{0}）をサーバーにアップロードしました", ClientPackage.Version));
                 }
                 var asha = AndroidPackage.Sha;
                 var amark = asha == null ? null : asha + ":" + S.UpdatePublicKey;
@@ -850,11 +850,11 @@ namespace Riftgate
                 {
                     var bytes = AndroidPackage.Bytes();
                     var sig = UpdateSign.SignAndroid(S, AndroidPackage.Code, AndroidPackage.Name, asha, bytes.Length);
-                    Log.Write(L.F("Android の友達用アプリ（{0}）をサーバーに置いています…", AndroidPackage.Name));
+                    Log.Write(L.F("Android の利用者用アプリ（{0}）をサーバーにアップロードしています…", AndroidPackage.Name));
                     Ssh.UploadAndroid(ip, bytes, asha, AndroidPackage.Code, AndroidPackage.Name, sig);
                     srv.AndroidSha = amark;
                     S.Save();
-                    Log.Write(L.F("Android の友達用アプリ（{0}）をサーバーに置きました", AndroidPackage.Name));
+                    Log.Write(L.F("Android の利用者用アプリ（{0}）をサーバーにアップロードしました", AndroidPackage.Name));
                 }
             }
             catch (Exception ex) { Log.Write(L.T("お知らせ係の準備に失敗: ") + ex.Message); }
@@ -979,7 +979,7 @@ namespace Riftgate
             {
                 if (f == null || !IsGuid(f.Uuid) || friends.Any(x => x.Uuid == f.Uuid)) continue;
                 var name = (f.Name ?? "").Trim();
-                if (name.Length == 0) name = L.T("友達") + (friends.Count + 1);
+                if (name.Length == 0) name = L.T("利用者") + (friends.Count + 1);
                 if (name.Length > 30) name = name.Substring(0, 30);
                 friends.Add(new Friend
                 {
@@ -1016,13 +1016,13 @@ namespace Riftgate
             if (found.Count == 0)
             {
                 S.RecoveryPending = false; S.Save();
-                throw new Exception(L.T("Vultr に Riftgate のサーバーが見つかりませんでした。\n「サーバーを作る」で作り直してください（友達には新しい QR コードを送る必要があります）。"));
+                throw new Exception(L.T("Vultr に Riftgate のサーバーが見つかりませんでした。\n「サーバーを作る」で作り直してください（利用者には新しい QR コードを送る必要があります）。"));
             }
             if (!System.IO.File.Exists(Ssh.KeyFile))
             {
                 S.RecoveryPending = false; S.Save();
                 throw new Exception(L.T("サーバーに入るための鍵（ssh フォルダ）も消えているため、復元できません。\n") +
-                                    L.T("Vultr の画面で古いサーバーを消してから、「サーバーを作る」で作り直してください（友達には新しい QR コードを送る必要があります）。"));
+                                    L.T("Vultr の画面で古いサーバーを消してから、「サーバーを作る」で作り直してください（利用者には新しい QR コードを送る必要があります）。"));
             }
             var inst = found[0];
             if (!string.IsNullOrEmpty(inst.FirewallGroupId)) S.FirewallGroupId = inst.FirewallGroupId;
@@ -1116,7 +1116,7 @@ namespace Riftgate
                     long each = (total - known) / S.Friends.Count;
                     foreach (var f in S.Friends) f.UsedBytes += each;
                     S.UsageEstimated = true;
-                    note = L.F("今月の使用量：Vultr の合計 {0} GB のうち、記録に無かった {1} GB を {2} 人で割って足しました。", (total / 1e9).ToString("0.0"), ((total - known) / 1e9).ToString("0.0"), S.Friends.Count);
+                    note = L.F("今月の使用量：Vultr の合計 {0} GB のうち、記録のない {1} GB を {2} 人の利用者に均等に加算しました。", (total / 1e9).ToString("0.0"), ((total - known) / 1e9).ToString("0.0"), S.Friends.Count);
                 }
                 else note = L.T("今月の使用量：記録どおりに戻しました。");
             }
@@ -1135,11 +1135,11 @@ namespace Riftgate
             lock (sshGate) PushCore();
             progress(L.T("つながるか確かめています…"));
             bool ok = SelfTest(S.Current.Ip, 4);
-            Log.Write(L.F("復元しました: サーバー {0}、友達 {1} 人。", inst.Ip, S.Friends.Count) + note);
-            return L.F("復元しました。\n\nサーバー：{0}\n友達：{1} 人（リンクはそのまま使えます）\n", inst.Ip, S.Friends.Count) + note +
-                   (S.Friends.Count > 0 && S.Friends.All(f => f.Name.StartsWith(L.T("友達"))) ? L.T("\n友達の名前は戻せなかったので「友達1」などにしています。") : "") +
-                   L.T("\n\n友達の一覧に、知らない人が入っていないか確認してください。") +
-                   (keyLost ? L.T("\n\n※ 更新の署名の鍵は戻せませんでした（この鍵はサーバーの控えに入れていません）。友達のアプリの自動更新と、サーバーを替えたときの自動の切り替えは、友達に新しいリンク（QR コード）を送り直すまで働きません。") : "") +
+            Log.Write(L.F("復元しました: サーバー {0}、利用者 {1} 人。", inst.Ip, S.Friends.Count) + note);
+            return L.F("復元しました。\n\nサーバー：{0}\n利用者：{1} 人（リンクはそのまま使えます）\n", inst.Ip, S.Friends.Count) + note +
+                   (S.Friends.Count > 0 && S.Friends.All(f => f.Name.StartsWith(L.T("利用者"))) ? L.T("\n利用者の名前を復元できなかったため、「利用者1」などの仮の名前を付けました。") : "") +
+                   L.T("\n\n利用者一覧に心当たりのない登録がないか確認してください。") +
+                   (keyLost ? L.T("\n\n※ 更新の署名の鍵は戻せませんでした（この鍵はサーバーの控えに入れていません）。利用者のアプリの自動更新と、サーバーを替えたときの自動の切り替えは、利用者に新しいリンク（QR コード）を送り直すまで働きません。") : "") +
                    (ok ? "" : L.T("\n\n※ 接続テストには失敗しました。「接続テスト」でもう一度試してください。"));
         }
 
@@ -1162,9 +1162,9 @@ namespace Riftgate
             {
                 var email = c.ContainsKey("email") ? c["email"] as string : "";
                 if (c.ContainsKey("reverse") || email == "selftest" || email == "selftest-home") continue;
-                b.Friends.Add(new Friend { Name = L.T("友達") + (++n), Uuid = c["id"] as string });
+                b.Friends.Add(new Friend { Name = L.T("利用者") + (++n), Uuid = c["id"] as string });
             }
-            Log.Write(L.T("サーバーに控えが無かったので、Xray の設定から戻しました（友達の名前は戻せません。上限で止めていた友達も戻せません）"));
+            Log.Write(L.T("サーバーに控えが無かったので、Xray の設定から戻しました（利用者の名前は戻せません。上限で止めていた利用者も戻せません）"));
             return b;
         }
 

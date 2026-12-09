@@ -33,7 +33,7 @@ namespace Riftgate
 
             var help = new Label
             {
-                Text = L.T("選んだ国のサイト（銀行・役所・買い物など）は中継を通さず、友達のいつもの IP から見えます。中国・ロシア・イランは、その国のサイトの一覧も使います（中国はさらに QQ・WeChat・支払いのアプリも直接）。"),
+                Text = L.T("選んだ国のサイト（銀行・役所・買い物など）は中継を通さず、利用者のいつもの IP から見えます。中国・ロシア・イランは、その国のサイトの一覧も使います（中国はさらに QQ・WeChat・支払いのアプリも直接）。"),
             };
             help.UseCompatibleTextRendering = true;
             help.SetBounds(16, 12, 488, 100);

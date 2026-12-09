@@ -19,7 +19,7 @@ namespace Riftgate
         // exists：同じ名前の友達がいるか（いれば閉じずに知らせる）
         public AddFriendForm(Func<string, bool> exists)
         {
-            Text = L.T("友達を追加");
+            Text = L.T("利用者を追加");
             Font = new Font(L.FontName, 10f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96f, 96f);
@@ -31,10 +31,10 @@ namespace Riftgate
             Theme.Use(this);
             const int w = 440;
             int y = 14;
-            var lblName = new Label { Text = L.T("友達の名前（自分がわかればよい）：") };
+            var lblName = new Label { Text = L.T("利用者の表示名：") };
             lblName.SetBounds(16, y, w, 24); y += 26;
             txt.SetBounds(16, y, w, 28); y += 40;
-            var lblApp = new Label { Text = L.T("友達が使うアプリ：") };
+            var lblApp = new Label { Text = L.T("利用者が使うアプリ：") };
             lblApp.SetBounds(16, y, w, 24); y += 28;
             var small = new Font(L.FontName, 9f);
             y = Choice(rbRiftgate, L.T("Riftgate のアプリ（Windows・Android）"),
@@ -53,7 +53,7 @@ namespace Riftgate
             {
                 if (DialogResult != DialogResult.OK) return;
                 if (FriendName.Length == 0) { e.Cancel = true; txt.Focus(); return; }
-                if (exists(FriendName)) { e.Cancel = true; MessageBox.Show(this, L.T("同じ名前の友達がいます。"), Text); txt.Focus(); }
+                if (exists(FriendName)) { e.Cancel = true; MessageBox.Show(this, L.T("同じ名前の利用者がいます。"), Text); txt.Focus(); }
             };
         }
 

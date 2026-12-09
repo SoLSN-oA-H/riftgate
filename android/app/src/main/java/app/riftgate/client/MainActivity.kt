@@ -293,7 +293,7 @@ class MainActivity : Activity() {
         pick.text = L.t("画像から読み取る")
         node.visibility = if (has) View.VISIBLE else View.GONE
         change.visibility = node.visibility
-        help.text = L.t("友達からもらったリンクを貼ってください（riftgate:// で始まるもの）。")
+        help.text = L.t("管理者から受け取ったリンク（riftgate:// で始まるもの）を貼り付けてください。")
         save.text = L.t("貼り付けて保存")
         change.text = L.t("リンクを変える")
         devicesLink.text = if (managing) L.t("読み込んでいます…") else L.t("デバイスを管理…")
@@ -413,8 +413,8 @@ class MainActivity : Activity() {
                 if (n > 0) {
                     val t = Net.askMore(port, invite.id, n)
                     android.util.Log.i("Riftgate", "register: asked for more devices (" + (if (t > 0) "sent" else if (t < 0) "forbidden" else "failed") + ")")
-                    if (t > 0) { prefs.setMoreAsk(invite.id, n, t); return L.f("%d 台にしてほしいと友達に頼みました。増やしてもらえたら、もう一度「接続」を押してください。", n) }
-                    return L.t(if (t < 0) "今は台数を増やすよう頼めません（友達が許可していません）。" else "お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。")
+                    if (t > 0) { prefs.setMoreAsk(invite.id, n, t); return L.f("デバイス数の上限を %d 台に引き上げるよう管理者に申請しました。承認されたら、もう一度「接続」を押してください。", n) }
+                    return L.t(if (t < 0) "管理者が許可していないため、台数の引き上げを申請できません。" else "申請を送信できませんでした。サーバーに接続できない可能性があります。しばらくしてからもう一度お試しください。")
                 }
                 if (pick != null && pick != MORE_PICK) {
                     when (Net.kick(port, invite.id, key, pick)) {
@@ -426,7 +426,7 @@ class MainActivity : Activity() {
             }
             // 登録や削除が続いた（1 時間に 6 回まで）：理由を出す（招待の鍵のままつなぐと、ただ断られて理由が分からないため）
             if (r.busy) return L.t("デバイスの登録や削除が続いたので、しばらく受け付けられません。1 時間ほどたってから、もう一度つないでください。")
-            if (r.full) return L.f("このリンクで使えるデバイスの数（%d 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。", r.max)
+            if (r.full) return L.f("このリンクで登録できるデバイスの上限（%d 台）に達しました。使っていないデバイスのアプリで「このデバイスの登録を外す」を選ぶか、管理者に登録の解除を依頼してください。", r.max)
             if (r.id == null || r.video == null) return null
             prefs.setDevice(invite.id, Prefs.Device(r.id!!, r.video!!, key))
             // サーバーは返事をしてから中継を入れ直す（直前にも入れ直していれば最大 5 秒待つ）。そのあいだにつなぐと断られるので、少しのあいだ試し直す
@@ -566,7 +566,7 @@ class MainActivity : Activity() {
                 .setNegativeButton(L.t("キャンセル"), null)
                 .setOnDismissListener { done.countDown() }
             // ホストが許可していれば、外す代わりに台数を増やしてもらうよう頼める
-            if (r.moreOk && r.max in 1..9) b.setNeutralButton(L.t("台数を増やしてもらう…")) { _, _ -> answer = MORE_PICK }
+            if (r.moreOk && r.max in 1..9) b.setNeutralButton(L.t("台数の引き上げを申請…")) { _, _ -> answer = MORE_PICK }
             dlg = b.create()
             dlg.show()
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = chosen >= 0
@@ -585,7 +585,7 @@ class MainActivity : Activity() {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), 0) }
         body.addView(TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            text = L.f("このリンクで使えるデバイスを何台にしてほしいですか？（今は %d 台）\n増やすかどうかは友達が決めます。", cur)
+            text = L.f("希望するデバイス数の上限を選んでください。\n現在の上限：%d 台\n引き上げるかどうかは管理者が決めます。", cur)
         })
         val group = android.widget.RadioGroup(this).apply { setPadding(0, dp(8), 0, 0) }
         ns.forEachIndexed { i, n ->
@@ -596,9 +596,9 @@ class MainActivity : Activity() {
         }
         body.addView(group)
         AlertDialog.Builder(this)
-            .setTitle(L.t("台数を増やしてもらう"))
+            .setTitle(L.t("台数の引き上げを申請"))
             .setView(ScrollView(this).apply { addView(body) })
-            .setPositiveButton(L.t("頼む")) { _, _ -> picked = true; pick(ns[chosen]) }
+            .setPositiveButton(L.t("申請する")) { _, _ -> picked = true; pick(ns[chosen]) }
             .setNegativeButton(L.t("キャンセル"), null)
             .setOnDismissListener { if (!picked) cancel() }
             .show()
@@ -626,10 +626,10 @@ class MainActivity : Activity() {
     }
 
     private fun moreText(a: Pair<String, Int>) = when (a.first) {
-        "yes0" -> L.t("台数の制限をなくしてもらえました。")
-        "yes" -> L.f("%d 台に増やしてもらえました。", a.second)
-        "no" -> L.t("台数を増やすお願いは断られました。")
-        else -> L.f("%d 台にしてほしいと頼みました。返事を待っています。", a.second)
+        "yes0" -> L.t("デバイス数の上限が解除されました。")
+        "yes" -> L.f("デバイス数の上限が %d 台に引き上げられました。", a.second)
+        "no" -> L.t("台数の引き上げ申請は承認されませんでした。")
+        else -> L.f("上限を %d 台に引き上げる申請を送信しました。回答待ちです。", a.second)
     }
 
     // 「デバイスを管理」から頼む
@@ -639,9 +639,9 @@ class MainActivity : Activity() {
             Thread {
                 val t = viaInfo(l) { Net.askMore(it, l.id, n) } ?: 0L
                 if (t > 0) prefs.setMoreAsk(l.id, n, t)
-                val msg = L.t(if (t > 0) "お願いを送りました。友達が答えると、「デバイスを管理」に出ます（アプリを開いていれば、画面にも短く出ます）。"
-                              else if (t < 0) "今は台数を増やすよう頼めません（友達が許可していません）。"
-                              else "お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。")
+                val msg = L.t(if (t > 0) "申請を送信しました。管理者の回答は「デバイスを管理」に表示されます（アプリを開いている場合は画面にも短時間表示されます）。"
+                              else if (t < 0) "管理者が許可していないため、台数の引き上げを申請できません。"
+                              else "申請を送信できませんでした。サーバーに接続できない可能性があります。しばらくしてからもう一度お試しください。")
                 ui.post { managing = false; refresh(); manageDevices(msg) }
             }.start()
         })
@@ -723,7 +723,7 @@ class MainActivity : Activity() {
         val b = AlertDialog.Builder(this).setTitle(L.t("デバイスを管理…").trimEnd('…')).setView(ScrollView(this).apply { addView(body) })
             .setNegativeButton(L.t("閉じる"), null)
         if (ds != null) b.setPositiveButton(L.t("選んだデバイスの登録を外す")) { _, _ -> if (chosen >= 0) confirmRemove(l, ds[chosen], ds[chosen].h == mine) }
-        if (canAsk) b.setNeutralButton(L.t("台数を増やしてもらう…")) { _, _ -> askMore(l, u!!.max) }
+        if (canAsk) b.setNeutralButton(L.t("台数の引き上げを申請…")) { _, _ -> askMore(l, u!!.max) }
         dlg = b.create()
         dlg.show()
         dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
@@ -763,11 +763,11 @@ class MainActivity : Activity() {
     }
 
     private fun failText(reach: Boolean): String {
-        if (!reach) return L.t("サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。")
+        if (!reach) return L.t("サーバーに接続できません。サーバーが停止したか、IP アドレスが変わった可能性があります。管理者に確認してください。")
         val month = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
         val overCap = prefs.lastMonth == month && prefs.lastCap > 0 && prefs.lastUsed >= prefs.lastCap
         return if (overCap) L.t("サーバーには届きましたが、断られました。今月の上限に達したのかもしれません（来月に戻ります）。")
-        else L.t("サーバーには届きましたが、断られました。リンクが古いのかもしれません。新しいリンクを友達にもらってください。")
+        else L.t("サーバーには到達しましたが、接続が拒否されました。リンクが古い可能性があります。管理者に新しいリンクを依頼してください。")
     }
 
     private fun disconnect() {

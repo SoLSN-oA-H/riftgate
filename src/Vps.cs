@@ -2001,7 +2001,7 @@ WantedBy=multi-user.target
             if (!System.Text.RegularExpressions.Regex.IsMatch(sha, "^[0-9a-f]{64}$") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(version, @"^\d{1,5}(\.\d{1,5}){1,3}$") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$"))
-                throw new Exception(L.T("友達用アプリの情報の形が正しくありません"));
+                throw new Exception(L.T("利用者用アプリの情報の形式が正しくありません"));
             var vjson = "{\"version\":\"" + version + "\",\"sha256\":\"" + sha + "\",\"size\":" + exe.Length + ",\"sig\":\"" + sig + "\"}";
             PlaceFile(ip, exe, sha, "RiftgateClient.exe", "version", vjson);
         }
@@ -2013,7 +2013,7 @@ WantedBy=multi-user.target
             if (!System.Text.RegularExpressions.Regex.IsMatch(sha, "^[0-9a-f]{64}$") || code <= 0 ||
                 !System.Text.RegularExpressions.Regex.IsMatch(name, @"^\d{1,5}(\.\d{1,5}){1,3}$") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(sig, "^[A-Za-z0-9_-]{40,200}$"))
-                throw new Exception(L.T("友達用アプリの情報の形が正しくありません"));
+                throw new Exception(L.T("利用者用アプリの情報の形式が正しくありません"));
             var vjson = "{\"code\":" + code + ",\"name\":\"" + name + "\",\"sha256\":\"" + sha + "\",\"size\":" + apk.Length + ",\"sig\":\"" + sig + "\"}";
             PlaceFile(ip, apk, sha, "Riftgate.apk", "android", vjson);
         }
@@ -2035,7 +2035,7 @@ WantedBy=multi-user.target
                       "chown root:" + G + " " + C + "/" + json + ".new; chmod 640 " + C + "/" + json + ".new; " +
                       "mv " + C + "/" + json + ".new " + C + "/" + json + ".json; echo uploaded";
             var r = RunBytes(SshExe, Common(ip) + Quote((UserOf(ip) ?? "root") != "root" ? SudoWrap(cmd) : cmd), data, 900);
-            if (r.Item1 != 0 || !r.Item2.Contains("uploaded")) throw new Exception(L.T("友達用アプリを置けませんでした: ") + r.Item2);
+            if (r.Item1 != 0 || !r.Item2.Contains("uploaded")) throw new Exception(L.T("利用者用アプリをアップロードできませんでした: ") + r.Item2);
         }
 
         // 中国の IP の範囲（1 行 1 つの CIDR）を置く。通信量係が、デバイスの送り元の IP が中国かを決めるのに使う
@@ -2065,7 +2065,7 @@ WantedBy=multi-user.target
         {
             more = new Dictionary<string, Tuple<int, long>>();
             var r = Exec(ip, "if grep -q \"mode == 'requests'\" /opt/riftgate/usage.py 2>/dev/null; then /usr/bin/python3 /opt/riftgate/usage.py requests; fi", null, 30);
-            if (r.Item1 != 0) throw new Exception(L.T("お願いの確認に失敗しました: ") + r.Item2);
+            if (r.Item1 != 0) throw new Exception(L.T("申請の確認に失敗しました: ") + r.Item2);
             more = ParseMore(r.Item2);
             return ParseRequests(r.Item2);
         }

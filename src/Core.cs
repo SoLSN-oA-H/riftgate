@@ -371,7 +371,7 @@ namespace Riftgate
                         if (UpdateSign.B64Url(key.Export(CngKeyBlobFormat.EccPublicBlob)) != mk.Groups[1].Value) continue;
                     return Tuple.Create(mp.Groups[1].Value, mk.Groups[1].Value);
                 }
-                catch (Exception ex) { Log.Write(L.T("署名の鍵を拾えませんでした: ") + ex.Message); }
+                catch (Exception ex) { Log.Write(L.T("署名鍵を復元できませんでした: ") + ex.Message); }
             }
             return null;
         }
@@ -563,7 +563,7 @@ namespace Riftgate
                 try { File.WriteAllBytes(tmp, b); version = System.Reflection.AssemblyName.GetAssemblyName(tmp).Version.ToString(); }
                 finally { try { File.Delete(tmp); } catch { } }
             }
-            catch (Exception ex) { Log.Write(L.T("友達用アプリの読み込みに失敗: ") + ex.Message); sha = null; }
+            catch (Exception ex) { Log.Write(L.T("利用者用アプリの読み込みに失敗: ") + ex.Message); sha = null; }
         }
 
         public static string Sha { get { Load(); return sha; } }
@@ -605,12 +605,12 @@ namespace Riftgate
                 }
                 var m = System.Text.RegularExpressions.Regex.Match(v, @"^(\d{1,9}) (\d{1,5}(\.\d{1,5}){1,3})$");
                 var b = Bytes();
-                if (!m.Success || b == null) { Log.Write(L.T("友達用アプリの読み込みに失敗: ") + "Android (version.txt: " + v + ")"); return; }
+                if (!m.Success || b == null) { Log.Write(L.T("利用者用アプリの読み込みに失敗: ") + "Android (version.txt: " + v + ")"); return; }
                 code = int.Parse(m.Groups[1].Value);
                 name = m.Groups[2].Value;
                 using (var h = SHA256.Create()) sha = BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant();   // 最後に（sha があれば版もある）
             }
-            catch (Exception ex) { Log.Write(L.T("友達用アプリの読み込みに失敗: ") + "Android: " + ex.Message); sha = null; }
+            catch (Exception ex) { Log.Write(L.T("利用者用アプリの読み込みに失敗: ") + "Android: " + ex.Message); sha = null; }
         }
 
         public static string Sha { get { Load(); return sha; } }

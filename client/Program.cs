@@ -54,7 +54,7 @@ namespace RiftgateClient
                 using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) me = id.User?.Value ?? "";
                 if (!string.Equals(me, args[ui + 1], StringComparison.OrdinalIgnoreCase))
                 {
-                    MessageBox.Show(L.T("管理者として起動したアカウントが違うので、全部のアプリを通すモードは使えません。自分のアカウントが管理者のときだけ使えます。"),
+                    MessageBox.Show(L.T("別の Windows アカウントで起動したため、全局モードは使えません。現在の Windows アカウントに管理者権限が必要です。"),
                         L.T("Riftgate"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
@@ -69,7 +69,7 @@ namespace RiftgateClient
                 catch (Exception ex)
                 {
                     Log.Write("secure install: " + ex.Message);
-                    MessageBox.Show(L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。"), L.T("Riftgate"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(L.T("全局モードを開始できませんでした。ログを確認してください。"), L.T("Riftgate"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 return;
             }

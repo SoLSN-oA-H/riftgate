@@ -31,7 +31,7 @@ namespace Riftgate
             var help = new Label
             {
                 Text = otherApps
-                    ? L.T("Riftgate のアプリ（Windows・Android）を使う友達には、暗号化リンクか、Riftgate 用 QR コードを送ってください（IP が見えません）。\nほかのアプリ（iPhone など）を使う友達には、IP 入りの QR コードかリンクを送ります。")
+                    ? L.T("Riftgate のアプリ（Windows・Android）を使う利用者には、暗号化リンクか、Riftgate 用 QR コードを送ってください（IP が見えません）。\nほかのアプリ（iPhone など）を使う利用者には、IP 入りの QR コードかリンクを送ります。")
                     : L.T("Riftgate のアプリ（Windows・Android）用の暗号化リンクか QR コードを送ってください（IP が見えません）。\nデバイスの数を制限しているので、ほかのアプリ（iPhone など）では使えません（「デバイス…」で制限なしにすると使えます）。"),
             };
             help.UseCompatibleTextRendering = true;

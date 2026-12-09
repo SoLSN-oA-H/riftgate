@@ -56,13 +56,13 @@ namespace Riftgate
                 y += 42;
             }
             Row(L.T("名前"), vName, bRename, () => a.Rename());
-            Row(L.T("友達に送る"), vSend, bQr, () => a.ShowQr());
+            Row(L.T("利用者に送る"), vSend, bQr, () => a.ShowQr());
             Row(L.T("今月 / 上限"), vUsage, bCap, () => a.ChangeCap());
             Row(L.T("出口"), vExit, bExit, () => a.ExitMenu(bExit));
             Row(L.T("家から出す"), vHome, bHome, () => a.HomeMenu(bHome));
-            Row(L.T("友達がいる国"), vRegion, bRegion, () => a.RegionMenu(bRegion));
+            Row(L.T("利用者がいる国"), vRegion, bRegion, () => a.RegionMenu(bRegion));
             Row(L.T("デバイス"), vDev, bDev, () => { if (Many) a.MaxDevicesMany(); else a.Devices(); });
-            Row(L.T("台数のお願い"), vMore, bMore, () => a.MoreMenu(bMore));
+            Row(L.T("台数の引き上げ申請"), vMore, bMore, () => a.MoreMenu(bMore));
             bRename.Text = L.T("名前を変える…");
             bQr.Text = L.T("表示する…");
             bCap.Text = L.T("上限を変える…");
@@ -80,7 +80,7 @@ namespace Riftgate
             note.Visible = Many;
             if (Many) y += 26;
 
-            bRemove.Text = Many ? L.T("選んだ友達を削除…") : L.T("この友達を削除…");
+            bRemove.Text = Many ? L.T("選んだ利用者を削除…") : L.T("この利用者を削除…");
             bRemove.SetBounds(16, y + 10, 200, 34);
             bRemove.Click += (s, e) => { a.Remove(); UpdateView(); };   // 削除したら、メインの画面がこの画面を閉じる
             bClose.Text = L.T("閉じる");

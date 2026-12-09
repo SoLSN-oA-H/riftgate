@@ -68,7 +68,7 @@ namespace Riftgate
             {
                 var lblGb = new Label
                 {
-                    Text = L.T("月の通信量の枠（GB）：友達ごとの上限の計算に使います。\nOracle の無料枠は月 10TB と言われています（未確認）。分からなければ 1000 のままで。"),
+                    Text = L.T("月の通信量の枠（GB）：利用者ごとの上限の計算に使います。\nOracle の無料枠は月 10TB と言われています（未確認）。分からなければ 1000 のままで。"),
                     UseCompatibleTextRendering = true,
                 };
                 lblGb.SetBounds(16, y, 588, 64);   // 言語によっては 3 行になる

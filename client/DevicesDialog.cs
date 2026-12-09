@@ -48,7 +48,7 @@ namespace RiftgateClient
             note.Text = L.T("このデバイスはいつでも外せます。ほかのデバイスは、最後に使ってから 1 日たったものだけ外せます（なくしたデバイスなど）。");
             note.SetBounds(14, 196, 452, 50);
             // 台数を増やしてもらう（ホストが許可したときだけ出す。決めるのはホスト）
-            more.Text = L.T("台数を増やしてもらう…");
+            more.Text = L.T("台数の引き上げを申請…");
             more.SetBounds(14, 252, 230, 32);
             more.Visible = false;
             moreNote.UseCompatibleTextRendering = true;
@@ -163,8 +163,8 @@ namespace RiftgateClient
             int n = S.MoreAskN;
             if (ans == "yes" || ans == "no" || ans == "gone") { lock (S) { S.ClearMoreAsk(); S.Save(); } }   // 返事を見せたら消す（同じ知らせを 2 回出さない）
             moreNote.Text = ans == "yes" ? Info.MoreYesText(n, u)
-                          : ans == "no" ? L.T("台数を増やすお願いは断られました。")
-                          : ans == "wait" ? string.Format(L.T("{0} 台にしてほしいと頼みました。返事を待っています。"), n)
+                          : ans == "no" ? L.T("台数の引き上げ申請は承認されませんでした。")
+                          : ans == "wait" ? string.Format(L.T("上限を {0} 台に引き上げる申請を送信しました。回答待ちです。"), n)
                           : "";
             moreNote.Visible = moreNote.Text.Length > 0;
         }
@@ -185,9 +185,9 @@ namespace RiftgateClient
                 BeginInvoke((Action)(() =>
                 {
                     working = false;
-                    Reload(t > 0 ? L.T("お願いを送りました。友達が答えると、この画面とお知らせに出ます。") :
-                           t < 0 ? L.T("今は台数を増やすよう頼めません（友達が許可していません）。") :
-                                   L.T("お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。"));
+                    Reload(t > 0 ? L.T("申請を送信しました。管理者の回答は、この画面と通知に表示されます。") :
+                           t < 0 ? L.T("管理者が許可していないため、台数の引き上げを申請できません。") :
+                                   L.T("申請を送信できませんでした。サーバーに接続できない可能性があります。しばらくしてからもう一度お試しください。"));
                 }));
             });
         }
@@ -197,7 +197,7 @@ namespace RiftgateClient
         {
             using (var f = new Form())
             {
-                f.Text = L.T("台数を増やしてもらう");
+                f.Text = L.T("台数の引き上げを申請");
                 f.Font = new Font(L.FontName, 10f);
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.MaximizeBox = f.MinimizeBox = false;
@@ -206,14 +206,14 @@ namespace RiftgateClient
                 f.AutoScaleMode = AutoScaleMode.Dpi;
                 f.AutoScaleDimensions = new SizeF(96f, 96f);
                 f.ClientSize = new Size(400, 196);
-                var msg = new Label { Text = string.Format(L.T("このリンクで使えるデバイスを何台にしてほしいですか？（今は {0} 台）\n増やすかどうかは友達が決めます。"), cur), UseCompatibleTextRendering = true };
+                var msg = new Label { Text = string.Format(L.T("希望するデバイス数の上限を選んでください。\n現在の上限：{0} 台\n引き上げるかどうかは管理者が決めます。"), cur), UseCompatibleTextRendering = true };
                 msg.SetBounds(14, 12, 372, 66);
                 var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
                 box.SetBounds(14, 86, 120, 28);
                 for (int i = cur + 1; i <= 10; i++) box.Items.Add(string.Format(L.T("{0} 台"), i));
                 if (box.Items.Count == 0) return 0;
                 box.SelectedIndex = 0;
-                var ok = new Button { Text = L.T("頼む"), DialogResult = DialogResult.OK };
+                var ok = new Button { Text = L.T("申請する"), DialogResult = DialogResult.OK };
                 ok.SetBounds(166, 146, 110, 34);
                 var cancel = new Button { Text = L.T("キャンセル"), DialogResult = DialogResult.Cancel };
                 cancel.SetBounds(286, 146, 100, 34);

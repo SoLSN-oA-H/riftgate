@@ -35,7 +35,7 @@ namespace Riftgate
 
             var help = new Label
             {
-                Text = L.T("友達のアプリは、初めてつないだときに、そのデバイスをサーバーに登録します。登録できる数を超えると、ほかのデバイスではつながりません（リンクを人に渡しても使えません）。"),
+                Text = L.T("利用者のアプリは、初めてつないだときに、そのデバイスをサーバーに登録します。登録できる数を超えると、ほかのデバイスではつながりません（リンクを人に渡しても使えません）。"),
             };
             help.UseCompatibleTextRendering = true;
             help.SetBounds(16, 12, 1028, 44);
@@ -44,7 +44,7 @@ namespace Riftgate
             lblMax.TextAlign = ContentAlignment.MiddleLeft;
             max.SetBounds(320, 64, 70, 28);
             max.Value = Math.Max(0, Math.Min(10, Settings.MaxDevicesOf(f)));
-            var lblZero = new Label { Text = L.T("0 は制限なし（iPhone などほかのアプリで使う友達は 0 にします）"), ForeColor = Color.DimGray, Font = new Font(L.FontName, 9f) };
+            var lblZero = new Label { Text = L.T("0 は制限なし（iPhone などほかのアプリで使う利用者は 0 にします）"), ForeColor = Color.DimGray, Font = new Font(L.FontName, 9f) };
             lblZero.UseCompatibleTextRendering = true;
             lblZero.SetBounds(16, 96, 1028, 22);
 
@@ -73,7 +73,7 @@ namespace Riftgate
                 foreach (var d in sel) { devices.Remove(d); Removed.Add(d.Id); }
                 Fill();
             };
-            var note = new Label { Text = L.T("外したデバイスはつながらなくなります（そのデバイスからまたつなぐと、空いた分に登録し直されます）。友達も、自分のアプリの「このデバイスの登録を外す」で外せます。"), ForeColor = Color.DimGray, Font = new Font(L.FontName, 9f) };
+            var note = new Label { Text = L.T("外したデバイスはつながらなくなります（そのデバイスからまたつなぐと、空いた分に登録し直されます）。利用者も、自分のアプリの「このデバイスの登録を外す」で外せます。"), ForeColor = Color.DimGray, Font = new Font(L.FontName, 9f) };
             note.UseCompatibleTextRendering = true;
             note.SetBounds(16, 392, 1028, 44);
 

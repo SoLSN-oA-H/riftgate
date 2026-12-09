@@ -271,13 +271,13 @@ namespace RiftgateClient
             Font = new Font(L.FontName, 10f);
             lblStatus.Font = new Font(L.FontName, 16f, FontStyle.Bold);
             btnConnect.Font = new Font(L.FontName, 14f, FontStyle.Bold);
-            lblLinkHelp.Text = L.T("友達からもらったリンクを貼り付けてください：");
+            lblLinkHelp.Text = L.T("管理者から受け取ったリンクを貼り付けてください：");
             btnSaveLink.Text = L.T("保存");
             lnkChange.Text = L.T("リンクを変える");
             lnkDevices.Text = L.T("デバイスを管理");
             lnkAndroid.Text = L.T("Android で使う");
             chkAuto.Text = L.T("Windows の起動時に自動で接続");
-            chkTun.Text = L.T("全部のアプリを通す（ゲーム内の動画も。要管理者）");
+            chkTun.Text = L.T("全部のアプリを通す（ゲーム動画も。要管理者権限）");
             lnkLog.Text = L.T("ログ");
             btnSpeed.Text = L.T("速度テスト");
             lnkCopy.Text = L.T("結果をコピー");
@@ -344,7 +344,7 @@ namespace RiftgateClient
                          chinaActive ? L.T("中国のサイトは中継を通さず、そのままつながります。") : L.T("ウィンドウを閉じても、右下で動き続けます。")));
                     break;
                 // 全局モードを始められなかったときは、その理由（notice）を出す
-                case "ng": SetStatus(L.T("● つながりません"), Color.Firebrick, notice ?? L.T("サーバーにつながりませんでした。友達に、中継が動いているか聞いてください。")); break;
+                case "ng": SetStatus(L.T("● つながりません"), Color.Firebrick, notice ?? L.T("サーバーに接続できませんでした。管理者に稼働状況の確認を依頼してください。")); break;
                 default: SetStatus(L.T("● 未接続"), Color.DimGray, notice ?? (hasLink ? L.T("ボタンを押すとつながります。") : "")); break;
             }
             btnConnect.Text = connected ? L.T("切断") : mustUpdate != null ? L.T("更新") : L.T("接続");
@@ -582,7 +582,7 @@ namespace RiftgateClient
                     {
                         xray.Stop();
                         state = "ng";
-                        notice = tun && !string.IsNullOrEmpty(xray.LastError) ? L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。") : FailText(reach);
+                        notice = tun && !string.IsNullOrEmpty(xray.LastError) ? L.T("全局モードを開始できませんでした。ログを確認してください。") : FailText(reach);
                     }
                     RefreshUi();
                 }));
@@ -637,10 +637,10 @@ namespace RiftgateClient
                         if (t > 0)
                         {
                             lock (S) { S.SetMoreAsk(invite.Id, n, t); S.Save(); }
-                            error = string.Format(L.T("{0} 台にしてほしいと友達に頼みました。増やしてもらえたら、もう一度「接続」を押してください。"), n);
+                            error = string.Format(L.T("デバイス数の上限を {0} 台に引き上げるよう管理者に申請しました。承認されたら、もう一度「接続」を押してください。"), n);
                         }
-                        else error = t < 0 ? L.T("今は台数を増やすよう頼めません（友達が許可していません）。")
-                                           : L.T("お願いを送れませんでした。サーバーにつながらないのかもしれません。少したってからもう一度試してください。");
+                        else error = t < 0 ? L.T("管理者が許可していないため、台数の引き上げを申請できません。")
+                                           : L.T("申請を送信できませんでした。サーバーに接続できない可能性があります。しばらくしてからもう一度お試しください。");
                         Log.Write("register: asked for more devices (" + (t > 0 ? "sent" : t < 0 ? "forbidden" : "failed") + ")");
                         return invite;
                     }
@@ -661,7 +661,7 @@ namespace RiftgateClient
                 }
                 if (r.Full)
                 {
-                    error = string.Format(L.T("このリンクで使えるデバイスの数（{0} 台）に達しています。使っていないデバイスのアプリで「このデバイスの登録を外す」を押すか、友達に外してもらってください。"), r.Max);
+                    error = string.Format(L.T("このリンクで登録できるデバイスの上限（{0} 台）に達しました。使っていないデバイスのアプリで「このデバイスの登録を外す」を選ぶか、管理者に登録の解除を依頼してください。"), r.Max);
                     Log.Write("register: full");
                     return invite;
                 }
@@ -753,7 +753,7 @@ namespace RiftgateClient
                 if (r.MoreOk && r.Max > 0 && r.Max < 10)
                 {
                     f.ClientSize = new Size(460, 334);
-                    var more = new Button { Text = L.T("台数を増やしてもらう…") };
+                    var more = new Button { Text = L.T("台数の引き上げを申請…") };
                     more.SetBounds(14, 286, 260, 34);
                     more.Click += (o, e) => { wantMore = true; f.DialogResult = DialogResult.Abort; };
                     f.Controls.Add(more);
@@ -768,11 +768,11 @@ namespace RiftgateClient
 
         string FailText(bool? reach)
         {
-            if (reach == false) return L.T("サーバーに届きません。サーバーが止まっているか、IP が変わったのかもしれません。友達に聞いてください。");
+            if (reach == false) return L.T("サーバーに接続できません。サーバーが停止したか、IP アドレスが変わった可能性があります。管理者に確認してください。");
             if (reach == null) return null;
             bool overCap = S.LastMonth == DateTime.UtcNow.ToString("yyyy-MM") && S.LastCap > 0 && S.LastUsed >= S.LastCap;
             return overCap ? L.T("サーバーには届きましたが、断られました。今月の上限に達したのかもしれません（来月に戻ります）。")
-                           : L.T("サーバーには届きましたが、断られました。リンクが古いのかもしれません。新しいリンクを友達にもらってください。");
+                           : L.T("サーバーには到達しましたが、接続が拒否されました。リンクが古い可能性があります。管理者に新しいリンクを依頼してください。");
         }
 
         // 送ったお願いが、まだホストの PC で反映されていない（6 分たったらあきらめる）
@@ -789,14 +789,14 @@ namespace RiftgateClient
             if (usage.Queue > 0) return string.Format(L.T("ゲーム動画（yt-dlp）：順番待ち {0} 番、10 分以内"), usage.Queue);
             if (ExitPending)
             {
-                if (!usage.HostOn) return L.T("ゲーム動画（yt-dlp）：友達の PC が切れています");
+                if (!usage.HostOn) return L.T("ゲーム動画（yt-dlp）：管理者の PC がオフラインです");
                 var w = DateTime.UtcNow - wantAt;   // 待っている時間（止まっていないことがわかるように、秒まで出す）
                 return string.Format(L.T("ゲーム動画（yt-dlp）：切替中 {0}（1 分ほど）"), (int)w.TotalMinutes + ":" + w.Seconds.ToString("00"));
             }
             if (usage.HomeActive)
-                return string.Format(L.T(usage.Waiting > 0 ? "ゲーム動画（yt-dlp）：友達の家、あと {0}・待ちあり" : "ゲーム動画（yt-dlp）：友達の家、あと {0}"),
+                return string.Format(L.T(usage.Waiting > 0 ? "ゲーム動画（yt-dlp）：管理者の家の回線、残り {0}（順番待ちあり）" : "ゲーム動画（yt-dlp）：管理者の家の回線、残り {0}"),
                                      Span(usage.Home.Value - usage.ServerNow.Value));
-            return L.T("ゲーム動画（yt-dlp）：ふつう");
+            return L.T("ゲーム動画（yt-dlp）：通常");
         }
 
         ContextMenuStrip ExitMenu()
@@ -816,9 +816,9 @@ namespace RiftgateClient
             foreach (var min in new[] { 30, 60, 180, 1440 })
             {
                 int mm = min;
-                m.Items.Add(string.Format(L.T("友達の家の回線を使う：{0}"), Span(TimeSpan.FromMinutes(mm))), null, (o, e) => RequestExit(mm)).Enabled = !busyExit && !used && (usage?.HomeOk ?? true);
+                m.Items.Add(string.Format(L.T("管理者の家の回線を使う：{0}"), Span(TimeSpan.FromMinutes(mm))), null, (o, e) => RequestExit(mm)).Enabled = !busyExit && !used && (usage?.HomeOk ?? true);
             }
-            var back = m.Items.Add(L.T("ふつうに戻す"), null, (o, e) => RequestExit(0));
+            var back = m.Items.Add(L.T("通常に戻す"), null, (o, e) => RequestExit(0));
             back.Enabled = !busyExit && !used && usage != null && (usage.HomeActive || usage.Queue > 0);
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(L.T("「全部のアプリを通す」のときだけ効きます（VRChat の中の動画・yt-dlp）")).Enabled = false;
@@ -841,7 +841,7 @@ namespace RiftgateClient
                 BeginInvoke((Action)(() =>
                 {
                     exitSending = false;
-                    if (!ok) { RefreshUi(); MessageBox.Show(this, L.T("切り替えられませんでした。少したってから、もう一度試してください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                    if (!ok) { RefreshUi(); MessageBox.Show(this, L.T("切り替えられませんでした。しばらくしてからもう一度お試しください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
                     Log.Write("exit request: " + minutes);
                     wantExit = minutes; wantAt = DateTime.UtcNow; wantPrevHome = prev;
                     exitTicks = 0;
@@ -941,7 +941,7 @@ namespace RiftgateClient
                         {
                             int n = S.MoreAskN;
                             lock (S) { S.ClearMoreAsk(); S.Save(); }
-                            tray.ShowBalloonTip(8000, "Riftgate", ans == "yes" ? Info.MoreYesText(n, u) : L.T("台数を増やすお願いは断られました。"), ToolTipIcon.Info);
+                            tray.ShowBalloonTip(8000, "Riftgate", ans == "yes" ? Info.MoreYesText(n, u) : L.T("台数の引き上げ申請は承認されませんでした。"), ToolTipIcon.Info);
                             Log.Write("more devices: " + ans);
                         }
                         else if (ans == "gone") lock (S) { S.ClearMoreAsk(); S.Save(); }   // 別のデバイスの新しいお願いに置き換わった
@@ -994,7 +994,7 @@ namespace RiftgateClient
             }
             if (link.Rk == null)
             {
-                MessageBox.Show(this, L.T("このリンクはアップデートに対応していません。友達に新しいリンクをもらってください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, L.T("このリンクはアップデートに対応していません。管理者に新しいリンクを依頼してください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             updating = true;
@@ -1182,7 +1182,7 @@ namespace RiftgateClient
             catch (Exception ex)
             {
                 Log.Write("install: " + ex.Message);
-                notice = L.T("全部のアプリを通すモードを始められませんでした。ログを見てください。");
+                notice = L.T("全局モードを開始できませんでした。ログを確認してください。");
                 state = "off";
                 RefreshUi();
                 return;
@@ -1199,7 +1199,7 @@ namespace RiftgateClient
             {
                 // 管理者の許可を断られた
                 Log.Write("elevate: " + ex.Message);
-                notice = L.T("管理者の許可がなかったので、全部のアプリを通すモードでは接続できませんでした。");
+                notice = L.T("Windows の管理者権限が許可されなかったため、全局モードでは接続できませんでした。");
                 state = "off";
                 ShowFromTray();
                 RefreshUi();

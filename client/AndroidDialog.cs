@@ -140,7 +140,7 @@ namespace RiftgateClient
             if (IsDisposed) return;
             if (path == null)
             {
-                info.Text = L.T("Android 版を受け取れませんでした。サーバーにつながらないか、友達の Riftgate の版が古いのかもしれません。少したってからもう一度開いてください。");
+                info.Text = L.T("Android 版を取得できませんでした。サーバーに接続できないか、管理者の Riftgate が古い可能性があります。しばらくしてから開き直してください。");
                 return;
             }
             latest = a; apk = path;

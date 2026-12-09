@@ -134,7 +134,7 @@ namespace Riftgate
                 catch (Exception ex)
                 {
                     // つながらないときに 20 秒ごとにログが増えないよう、書くのは 10 分に 1 回まで
-                    if (DateTime.UtcNow - lastRequestError > TimeSpan.FromMinutes(10)) { lastRequestError = DateTime.UtcNow; Log.Write(L.T("お願いの確認に失敗: ") + ex.Message); }
+                    if (DateTime.UtcNow - lastRequestError > TimeSpan.FromMinutes(10)) { lastRequestError = DateTime.UtcNow; Log.Write(L.T("申請の確認に失敗: ") + ex.Message); }
                 }
                 BeginInvoke((Action)(() => { checkingRequests = false; if (changed) RefreshUi(); }));
             });
@@ -295,13 +295,13 @@ namespace Riftgate
             lnkChangeKey.Text = L.T("API キーを変える");
             lnkManual2.Text = L.T("自分で用意したサーバーを使う");
             lnkPlan.Text = L.T("月の通信量の枠を変える");
-            grpFriends.Text = L.T("友達");
-            btnAdd.Text = L.T("友達を追加");
+            grpFriends.Text = L.T("利用者");
+            btnAdd.Text = L.T("利用者を追加");
             btnExit.Text = L.T("出口を変える");
             btnQr.Text = L.T("QR コード");
             btnRemove.Text = L.T("削除");
             lnkHome.Text = L.T("家から出すサイトとアプリ…");
-            lnkCap.Text = L.T("選んだ友達の上限を変える");
+            lnkCap.Text = L.T("選んだ利用者の上限を変える");
             lnkDefCap.Text = L.T("1 人あたりの容量を変える…");
             lblCap.Font = new Font(L.FontName, 9f);
             chkAuto.Text = L.T("Windows と一緒に起動");
@@ -421,7 +421,7 @@ namespace Riftgate
             if (manual)
                 lblSrv.Text = L.F("自分で用意したサーバー　IP：{0}（{1}）\n月の通信量の枠：{2} GB", ipText, S.Current.SshUser ?? "root", S.PlanBandwidthGb);
             else if (S.Current == null)
-                lblSrv.Text = L.T("まだサーバーがありません。場所を選んで「サーバーを作る」を押してください。\n友達とこの PC の両方に近い場所がおすすめです。");
+                lblSrv.Text = L.T("まだサーバーがありません。場所を選んで「サーバーを作る」を押してください。\n利用者とこの PC の両方に近い場所がおすすめです。");
             else
                 lblSrv.Text = L.F("場所：{0}　IP：{1}\n作った日時：{2}", S.Current.RegionName ?? S.Current.Region ?? "－", ipText, S.Current.CreatedAt);
 
@@ -454,17 +454,17 @@ namespace Riftgate
             bool anyFixed = autoCount < S.Friends.Count;
             string capRule = S.Friends.Count == 0 ? "" :
                 S.DefaultCapGb is int dcap
-                    ? (anyFixed ? L.T("「*」は手で決めた上限。") : "") + L.F("ほかの人は 1 人 {0} GB まで（決めた容量）。", dcap)
+                    ? (anyFixed ? L.T("「*」は個別に設定した上限です。") : "") + L.F("ほかの人は 1 人 {0} GB まで（決めた容量）。", dcap)
                     : !anyFixed
                         ? L.F("1 人あたり今月 {0} GB まで（{1} GB × 0.95 ÷ {2} 人）。", Gb(S.AutoCapBytes()), S.PlanBandwidthGb, S.Friends.Count)
-                        : L.F("「*」は手で決めた上限。ほかの人は残り {0} GB を {1} 人で分けます。", Gb(Math.Max(0, S.PoolBytes() - S.FixedBytes())), autoCount);
+                        : L.F("「*」は個別に設定した上限です。残りの {0} GB は、上限を個別に設定していない {1} 人で均等に分けます。", Gb(Math.Max(0, S.PoolBytes() - S.FixedBytes())), autoCount);
             // 上限の合計が枠を超えているときは、赤で出して、どうすればよいかも書く
             string over = S.Friends.Count > 0 && S.OverPool
                 ? L.F("上限の合計 {0} GB が、枠の 95%（{1} GB）を超えています。", Gb(S.PlannedBytes()), Gb(S.PoolBytes())) +
                   (S.Current != null && S.Current.Manual ? L.T("月の通信量の枠を増やすか、容量を減らしてください。") : L.T("容量を減らしてください。"))
                 : "";
-            lblCap.Text = S.Friends.Count == 0 ? L.T("「友達を追加」で、友達に渡す QR コードを作れます。") :
-                capRule + over + L.F("超えた友達は自動で止まり（PC がオフでも）、毎月 1 日 {0} に 0 に戻ります。", new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc).ToLocalTime().ToString("H:mm")) +
+            lblCap.Text = S.Friends.Count == 0 ? L.T("「利用者を追加」で、利用者に渡す QR コードを作れます。") :
+                capRule + over + L.F("上限を超えると、PC がオフでも利用者の接続が自動で停止されます。使用量は毎月 1 日 {0} にリセットされます。", new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc).ToLocalTime().ToString("H:mm")) +
                 (S.UsageEstimated ? L.T("（今月の数字は、復元したときの推定を含みます）") : "");
             lblCap.ForeColor = Theme.Fix(over.Length > 0 ? Color.Firebrick : Color.DimGray);
 
@@ -473,8 +473,8 @@ namespace Riftgate
                 if (S.RecoveryPending) SetStatus(L.T("● 設定の復元が必要です"), Color.DarkOrange, L.T("下の欄に Vultr の API キーを貼ると、サーバーの控えから戻します。"));
                 else if (!hasKey && S.Current == null) SetStatus(L.T("● はじめに設定してください"), Color.DimGray, "");
                 else if (S.Current == null) SetStatus(L.T("● サーバーがありません"), Color.DimGray, "");
-                else if (lastTest == "ok") SetStatus(L.T("● 動いています"), Color.SeaGreen, L.T("友達がつなげる状態です。× で閉じても右下で動き続けます。"));
-                else if (lastTest == "ng") SetStatus(L.T("● つながりません"), Color.Firebrick, L.T("サーバーを通してネットに出られませんでした。「接続テスト」でもう一度試すか、ログを見てください。"));
+                else if (lastTest == "ok") SetStatus(L.T("● 動いています"), Color.SeaGreen, L.T("利用者がつなげる状態です。× で閉じても右下で動き続けます。"));
+                else if (lastTest == "ng") SetStatus(L.T("● つながりません"), Color.Firebrick, L.T("サーバー経由でインターネットに接続できませんでした。「接続テスト」を再実行するか、ログを確認してください。"));
                 else SetStatus(L.T("● 確認中…"), Color.DimGray, "");
             }
             LayoutMain();
@@ -587,16 +587,16 @@ namespace Riftgate
             m.Items.Add(L.T("1 人あたりの容量を変える…"), null, (s, e) => ChangeDefaultCap()).Enabled = idle && S.Friends.Count > 0;
             m.Items.Add(new ToolStripSeparator());
             // 中継の決まり
-            var region = new ToolStripMenuItem(L.F("友達がいる国：{0}", RegionName(S.RegionCode))) { Enabled = idle };
-            foreach (var it in PlaceItems(S.RegionCode, code => SetRegion(code), L.T("友達がいる国（全員）")))
+            var region = new ToolStripMenuItem(L.F("利用者がいる国：{0}", RegionName(S.RegionCode))) { Enabled = idle };
+            foreach (var it in PlaceItems(S.RegionCode, code => SetRegion(code), L.T("利用者がいる国（全員）")))
                 region.DropDownItems.Add(it);
             region.DropDownItems.Add(new ToolStripSeparator());
-            region.DropDownItems.Add(L.T("人ごとの設定は、友達の「管理…」で変えられます")).Enabled = false;
+            region.DropDownItems.Add(L.T("人ごとの設定は、利用者の「管理…」で変えられます")).Enabled = false;
             m.Items.Add(region);
-            var homeOk = new ToolStripMenuItem(L.T("友達が自分で家から出すのを許可する")) { Checked = !S.HomeForbidden, Enabled = idle };
+            var homeOk = new ToolStripMenuItem(L.T("利用者が管理者の家の回線を選べるようにする")) { Checked = !S.HomeForbidden, Enabled = idle };
             homeOk.Click += (s, e) => SetHomeAllowedAll(S.HomeForbidden);
             m.Items.Add(homeOk);
-            var moreOk = new ToolStripMenuItem(L.T("友達がデバイスの数を増やすよう頼めるようにする")) { Checked = S.MoreAllowedAll, Enabled = idle };
+            var moreOk = new ToolStripMenuItem(L.T("利用者による台数の引き上げ申請を許可する")) { Checked = S.MoreAllowedAll, Enabled = idle };
             moreOk.Click += (s, e) => SetMoreAllowedAll(!S.MoreAllowedAll);
             m.Items.Add(moreOk);
             m.Items.Add(L.T("家から出すサイトとアプリ…"), null, (s, e) => EditHomeLists()).Enabled = idle;
@@ -694,8 +694,8 @@ namespace Riftgate
             if (S.Current != null)
             {
                 ShowFromTray();
-                if (MessageBox.Show(this, L.T("終了しても、友達は VPS 経由でそのまま使えます（サーバーは残るので、料金はかかり続けます）。\n") +
-                        L.T("ただし終了中は、「ゲームの動画を家から出す」の友達は、ゲームの中の動画が見られなくなります（ほかはそのまま使えます）。\n\n終了しますか？"), Text,
+                if (MessageBox.Show(this, L.T("終了しても、利用者は VPS 経由でそのまま使えます（サーバーは残るので、料金はかかり続けます）。\n") +
+                        L.T("ただし終了中は、「ゲームの動画を家から出す」の利用者は、ゲームの中の動画が見られなくなります（ほかはそのまま使えます）。\n\n終了しますか？"), Text,
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             }
             exiting = true;
@@ -800,7 +800,7 @@ namespace Riftgate
         void RotateServer()
         {
             if (MessageBox.Show(this,
-                L.T("新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nそのときつないでいる友達のアプリは、自動で新しいサーバーに移ります。つないでいない友達には、もう一度 QR コードを送る必要があります。\n\nIP を変えますか？"),
+                L.T("新しいサーバーを作って、今のサーバーを消します（5 分ほど）。\nそのときつないでいる利用者のアプリは、自動で新しいサーバーに移ります。つないでいない利用者には、もう一度 QR コードを送る必要があります。\n\nIP を変えますか？"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Work(L.T("IP を変えています（5 分ほど）"), (p, ct) => relay.CreateOrRotate(p, ct), AfterServerChange);
         }
@@ -810,8 +810,8 @@ namespace Riftgate
             if (S.Current != null) { lastTest = "ok"; RefreshUi(); }
             if (S.Current != null && S.Friends.Count > 0)
                 MessageBox.Show(this, relay.LastHandOff
-                    ? L.T("できました。つないでいた友達のアプリは、自動で新しいサーバーに移っています。\nつないでいなかった友達や、つながらなくなった友達には、新しい QR コード（またはリンク）を送ってください。")
-                    : L.T("できました。IP が変わったので、友達に新しい QR コード（またはリンク）を送ってください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ? L.T("できました。つないでいた利用者のアプリは、自動で新しいサーバーに移っています。\nつないでいなかった利用者や、つながらなくなった利用者には、新しい QR コード（またはリンク）を送ってください。")
+                    : L.T("できました。IP が変わったので、利用者に新しい QR コード（またはリンク）を送ってください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         void UseManual()
@@ -854,13 +854,13 @@ namespace Riftgate
             if (S.Current != null && S.Current.Manual)
             {
                 if (MessageBox.Show(this,
-                        L.T("このサーバーをアプリから外し、サーバーの中の中継を止めます。友達はつながらなくなります。\nサーバー自体は残るので、要らなければサーバーの会社の画面で消してください。\n\n外しますか？"),
+                        L.T("このサーバーをアプリから外し、サーバーの中の中継を止めます。利用者はつながらなくなります。\nサーバー自体は残るので、要らなければサーバーの会社の画面で消してください。\n\n外しますか？"),
                         Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
                 Work(L.T("サーバーを外しています"), (p, ct) => relay.DeleteCurrent(p), () => { lastTest = null; RefreshUi(); });
                 return;
             }
             if (MessageBox.Show(this,
-                L.T("サーバーを消します。友達はつながらなくなります。\n消したサーバーは元に戻せません（料金はそこで止まります）。\n\n消しますか？"),
+                L.T("サーバーを消します。利用者はつながらなくなります。\n消したサーバーは元に戻せません（料金はそこで止まります）。\n\n消しますか？"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             Work(L.T("サーバーを消しています"), (p, ct) => relay.DeleteCurrent(p), () => { lastTest = null; RefreshUi(); });
         }
@@ -891,7 +891,7 @@ namespace Riftgate
             }
             if (name.Length == 0) return;
             if (polling || busy) { MessageBox.Show(this, L.T("いま通信量を読んでいます。数秒たってから、もう一度押してください。"), Text); return; }
-            if (S.Friends.Any(f => f.Name == name)) { MessageBox.Show(this, L.T("同じ名前の友達がいます。"), Text); return; }
+            if (S.Friends.Any(f => f.Name == name)) { MessageBox.Show(this, L.T("同じ名前の利用者がいます。"), Text); return; }
             // ほかのアプリはデバイスの登録ができないので、デバイスの数は制限なし（0）
             var friend = new Friend { Name = name, Uuid = Guid.NewGuid().ToString(), VideoUuid = Guid.NewGuid().ToString(), StrictInvite = true,
                                       MaxDevices = otherApp ? 0 : (int?)null };
@@ -906,7 +906,7 @@ namespace Riftgate
             RefreshUi();
             lvFriends.Items[S.Friends.Count - 1].Selected = true;
             if (S.Current == null) return;
-            Work(L.T("友達を追加しています"), (p, ct) => relay.PushFriends(p), () =>
+            Work(L.T("利用者を追加しています"), (p, ct) => relay.PushFriends(p), () =>
             {
                 if (lastTest != "ng") ShowFriend();
             });
@@ -938,7 +938,7 @@ namespace Riftgate
         {
             if (polling || busy) return;
             var t = InputForm.Ask(this, L.T("1 人あたりの容量"),
-                L.F("手で上限を決めていない友達の、1 人あたりの今月の容量（GB）。空欄なら、枠（{0} GB × 0.95）を人数で割ります：", S.PlanBandwidthGb),
+                L.F("上限を個別に設定していない利用者の、1 人あたりの今月の通信量上限（GB）。空欄の場合は、枠（{0} GB × 0.95）を人数で均等に分けます：", S.PlanBandwidthGb),
                 S.DefaultCapGb?.ToString() ?? "");
             if (t == null) return;
             int? cap = null;
@@ -966,7 +966,7 @@ namespace Riftgate
         bool ConfirmOver()
         {
             var msg = L.F("上限の合計（{0} GB）が、全体の枠の 95%（{1} GB）を超えます。\n", Gb(S.PlannedBytes()), Gb(S.PoolBytes())) +
-                      L.T("友達がみんな上限まで使うと、サーバーの会社の通信量の枠を超えて、料金がかかるおそれがあります。\n") +
+                      L.T("すべての利用者が上限まで使うと、サーバー事業者の通信量の枠を超えて、料金がかかるおそれがあります。\n") +
                       (S.Current != null && S.Current.Manual ? L.T("「月の通信量の枠を変える」で枠を増やすか、容量を減らしてください。\n\n") : L.T("容量を減らしてください。\n\n")) +
                       L.T("このまま決めますか？");
             return MessageBox.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
@@ -1008,12 +1008,12 @@ namespace Riftgate
             int i = SelIndex;
             if (i < 0 || SelCount != 1 || polling || busy) return;
             var f = S.Friends[i];
-            var t = InputForm.Ask(this, L.T("名前を変える"), L.F("「{0}」の新しい名前（自分がわかればよい。30 文字まで）：", f.Name), f.Name);
+            var t = InputForm.Ask(this, L.T("名前を変える"), L.F("「{0}」の新しい表示名（30 文字まで）：", f.Name), f.Name);
             if (t == null) return;
             t = t.Trim();
             if (t.Length == 0 || t == f.Name) return;
             if (t.Length > 30) { MessageBox.Show(this, L.T("30 文字までにしてください。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (S.Friends.Any(x => x != f && x.Name == t)) { MessageBox.Show(this, L.T("同じ名前の友達がいます。"), Text); return; }
+            if (S.Friends.Any(x => x != f && x.Name == t)) { MessageBox.Show(this, L.T("同じ名前の利用者がいます。"), Text); return; }
             if (polling || busy || i >= S.Friends.Count || S.Friends[i] != f) return;
             var old = f.Name;
             f.Name = t;
@@ -1063,14 +1063,14 @@ namespace Riftgate
         {
             var fs = SelFriends();
             if (fs.Count == 0 || polling || busy) return;
-            var msg = fs.Count == 1 ? L.F("「{0}」を削除します。この友達はつながらなくなります。\n\n削除しますか？", fs[0].Name)
-                                    : L.F("選んだ {0} 人（{1}）を削除します。この友達たちはつながらなくなります。\n\n削除しますか？", fs.Count, Names(fs));
+            var msg = fs.Count == 1 ? L.F("利用者「{0}」を削除します。この利用者は接続できなくなります。\n\n削除しますか？", fs[0].Name)
+                                    : L.F("選んだ {0} 人（{1}）を削除します。対象の利用者は接続できなくなります。\n\n削除しますか？", fs.Count, Names(fs));
             if (MessageBox.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             if (polling || busy) return;
             foreach (var x in fs) if (S.Friends.Remove(x)) Log.Write(L.F("「{0}」を削除しました", x.Name));
             S.Save();
             RefreshUi();
-            if (S.Current != null) Work(L.T("友達を削除しています"), (p, ct) => relay.PushFriends(p));
+            if (S.Current != null) Work(L.T("利用者を削除しています"), (p, ct) => relay.PushFriends(p));
         }
 
         string ExitText(Friend f)
@@ -1090,7 +1090,7 @@ namespace Riftgate
             foreach (var (label, min) in new[] { (L.T("ゲームの動画（yt-dlp）を家から出す：30 分"), 30), (L.T("ゲームの動画（yt-dlp）を家から出す：1 時間"), 60), (L.T("ゲームの動画（yt-dlp）を家から出す：3 時間"), 180), (L.T("ゲームの動画（yt-dlp）を家から出す：24 時間"), 1440) })
                 m.Items.Add(label, null, (s, e) => SetExit(f, min));
             m.Items.Add(new ToolStripSeparator());
-            var back = m.Items.Add(L.T("VPS から出す（ふつう）"), null, (s, e) => SetExit(f, 0));
+            var back = m.Items.Add(L.T("VPS から出す（通常）"), null, (s, e) => SetExit(f, 0));
             back.Enabled = S.IsHome(f) || f.QueuedAt != null;
             return m;
         }
@@ -1099,7 +1099,7 @@ namespace Riftgate
         {
             if (minutes > 0 && MessageBox.Show(this,
                     L.F("「{0}」のゲーム（VRChat）の中の動画（YouTube）の通信だけを、{1}この PC（家の回線）から出します。\n", f.Name, minutes >= 60 ? L.F("{0} 時間", minutes / 60) : L.F("{0} 分", minutes)) +
-                    L.T("ブラウザの YouTube やログイン、ゲームの通信などは、これまでどおり VPS から出ます（友達のアカウントと家の IP を結び付けないため）。\n友達のアプリは全局モードで、1.8 以降である必要があります。\n") +
+                    L.T("ブラウザの YouTube やログイン、ゲームの通信などは、これまでどおり VPS から出ます（利用者のアカウントと家の IP を結び付けないため）。\n利用者のアプリは全局モードで、1.8 以降である必要があります。\n") +
                     L.T("時間が来ると自動で VPS に戻ります。（この PC が動いていないと、ゲームの中の動画は見られません）\n\n") +
                     (!S.IsHome(f) && S.HomeCount() >= Settings.MaxHome ? L.F("今 {0} 人が家から出しています（上限 {1} 人）。ここで選ぶと、上限を超えて追加します。\n\n", S.HomeCount(), Settings.MaxHome) : "") +
                     L.T("変えますか？"),
@@ -1171,7 +1171,7 @@ namespace Riftgate
                 items.Add(it);
                 return it;
             }
-            Item(L.T("自動（友達のデバイスごとに決める。おすすめ）"), "auto", () => set("auto"));
+            Item(L.T("自動（利用者のデバイスごとに決める。おすすめ）"), "auto", () => set("auto"));
             if (CountryNames.IsCode(current)) Item(L.F("{0}（その国のサイトは中継を通さない）", CountryNames.Name(current)), current, () => { });
             Item(L.T("国を選ぶ…（その国のサイトは中継を通さない）"), "\u0001", () =>
             {
@@ -1188,11 +1188,11 @@ namespace Riftgate
             if (busy || polling || S.RegionCode == code || !Settings.ValidRegion(code)) return;
             S.FriendRegion = code == "auto" ? null : Settings.NormRegion(code);
             S.Save();
-            Log.Write(L.F("友達がいる国を「{0}」にしました", RegionName(code)));
+            Log.Write(L.F("利用者がいる国を「{0}」にしました", RegionName(code)));
             RefreshUi();
             if (S.Current != null)
                 Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p), () =>
-                    MessageBox.Show(this, L.T("友達のアプリは、次に使用量を読んだとき（数分以内）に受け取って、つなぎ直します。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
+                    MessageBox.Show(this, L.T("利用者のアプリは、次に使用量を読んだとき（数分以内）に受け取って、つなぎ直します。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
         }
 
         static string AllowName(bool allow) => allow ? L.T("許可する") : L.T("許可しない");
@@ -1224,7 +1224,7 @@ namespace Riftgate
             Add(L.T("許可する"), true);
             Add(L.T("許可しない"), false);
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(L.T("許可しないと、友達のアプリで「家の回線を使う」を選べなくなります（この PC の「出口を変える」からは使えます）")).Enabled = false;
+            m.Items.Add(L.T("許可しないと、利用者のアプリで「管理者の家の回線を使う」を選べなくなります（この PC の「出口を変える」からは使えます）")).Enabled = false;
             m.Closed += (s, e) => BeginInvoke((Action)m.Dispose);
             return m;
         }
@@ -1258,7 +1258,7 @@ namespace Riftgate
         {
             if (busy || polling || S.HomeForbidden == !allow) return;
             S.HomeForbidden = !allow;
-            Log.Write(L.F("友達が自分で家から出すのを「{0}」にしました（人ごとの設定がある友達は、そちらを使います）", AllowName(allow)));
+            Log.Write(L.F("利用者が管理者の家の回線を選べるかどうかを「{0}」に設定しました（利用者ごとの設定がある場合はそちらが優先されます）", AllowName(allow)));
             StopDisallowedHome();
         }
 
@@ -1284,7 +1284,7 @@ namespace Riftgate
             Add(L.T("許可する"), true);
             Add(L.T("許可しない"), false);
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(L.T("許可すると、友達のアプリに「台数を増やしてもらう」が出ます。増やすかどうかは、頼まれるたびにこの PC で答えます")).Enabled = false;
+            m.Items.Add(L.T("許可すると、利用者のアプリに「台数の引き上げを申請」が表示されます。申請ごとに、この PC で承認または拒否できます。")).Enabled = false;
             m.Closed += (s, e) => BeginInvoke((Action)m.Dispose);
             return m;
         }
@@ -1293,7 +1293,7 @@ namespace Riftgate
         {
             if (busy || polling || fs.Any(x => !S.Friends.Contains(x)) || fs.All(f => f.MoreAllowed == v)) return;
             foreach (var f in fs) f.MoreAllowed = v;
-            Log.Write(L.F("{0} の「台数のお願い」を「{1}」にしました", Names(fs), v is bool b ? AllowName(b) : L.T("全体の設定に従う")));
+            Log.Write(L.F("{0} の「台数の引き上げ申請」を「{1}」に設定しました", Names(fs), v is bool b ? AllowName(b) : L.T("全体の設定に従う")));
             MoreAllowChanged();
         }
 
@@ -1301,7 +1301,7 @@ namespace Riftgate
         {
             if (busy || polling || S.MoreAllowedAll == allow) return;
             S.MoreAllowedAll = allow;
-            Log.Write(L.F("友達がデバイスの数を増やすよう頼むのを「{0}」にしました（人ごとの設定がある友達は、そちらを使います）", AllowName(allow)));
+            Log.Write(L.F("利用者による台数の引き上げ申請を「{0}」に設定しました（利用者ごとの設定がある場合はそちらが優先されます）", AllowName(allow)));
             MoreAllowChanged();
         }
 
@@ -1326,7 +1326,7 @@ namespace Riftgate
             if (Visible && WindowState != FormWindowState.Minimized) { AskMoreNext(); return; }
             if (moreToldAt.TryGetValue(f.Uuid, out var told) && DateTime.UtcNow - told < TimeSpan.FromMinutes(10)) return;
             moreToldAt[f.Uuid] = DateTime.UtcNow;
-            tray.ShowBalloonTip(10000, "Riftgate", L.F("「{0}」がデバイスの数を増やしてほしいと頼んでいます。アイコンをダブルクリックして答えてください。", f.Name), ToolTipIcon.Info);
+            tray.ShowBalloonTip(10000, "Riftgate", L.F("「{0}」から台数の引き上げ申請が届きました。アイコンをダブルクリックして回答してください。", f.Name), ToolTipIcon.Info);
         }
 
         void AskMoreNext()
@@ -1350,8 +1350,8 @@ namespace Riftgate
                     moreAsking = true;
                     try
                     {
-                        yes = MessageBox.Show(this, L.F("「{0}」が、デバイスの数を {1} 台から {2} 台に増やしてほしいと頼んでいます（{3}）。", f.Name, cur, n, when) + "\n\n" +
-                            L.T("増やしますか？「いいえ」を押すと断ります。断ってから 1 時間は、同じ友達のお願いを自動で断ります。"),
+                        yes = MessageBox.Show(this, L.F("「{0}」から、デバイス数の上限を {1} 台から {2} 台に引き上げる申請が届きました（{3}）。", f.Name, cur, n, when) + "\n\n" +
+                            L.T("台数の上限を引き上げますか？「いいえ」を選ぶと申請を拒否し、以後 1 時間は同じ利用者からの申請を自動で拒否します。"),
                             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
                     }
                     finally { moreAsking = false; }
@@ -1398,7 +1398,7 @@ namespace Riftgate
             RefreshUi();
             if (S.Current != null)
                 Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p), () =>
-                    MessageBox.Show(this, L.T("友達のアプリは、次に使用量を読んだとき（数分以内）に受け取って、つなぎ直します。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
+                    MessageBox.Show(this, L.T("利用者のアプリは、次に使用量を読んだとき（数分以内）に受け取って、つなぎ直します。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
         }
 
         // 「家から出す」で家から出すサイトとアプリを決める（最初は YouTube と VRChat・yt-dlp）
@@ -1417,7 +1417,7 @@ namespace Riftgate
                 Log.Write(L.F("家から出すサイトとアプリを変えました（サイト {0} 個・アプリ {1} 個）", S.HomeSiteList.Count, S.HomeAppList.Count));
                 if (S.Current != null)
                     Work(L.T("サーバーの設定を書き換えています"), (p, ct) => relay.PushFriends(p), () =>
-                        MessageBox.Show(this, L.T("友達のアプリには、次につなぎ直したときから使われます。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
+                        MessageBox.Show(this, L.T("利用者のアプリには、次につなぎ直したときから使われます。"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information));
             }
         }
 
@@ -1447,11 +1447,11 @@ namespace Riftgate
                     else if (newer.AssetUrl == null)
                     {
                         // 確かめられる exe が付いていないリリースは、ページを開くだけにする
-                        if (MessageBox.Show(this, L.F("新しい版（{0}）があります。今の版は {1} です。\nダウンロードのページを開きますか？\n\n（ダウンロードした Riftgate.exe を、今のものと置き換えてください。友達用アプリは、新しい版を起動すると自動で友達に配られます）", latest.Tag, AppUpdate.Current.ToString(3)),
+                        if (MessageBox.Show(this, L.F("新しい版（{0}）があります。今の版は {1} です。\nダウンロードのページを開きますか？\n\n（ダウンロードした Riftgate.exe を、今のものと置き換えてください。利用者用アプリは、新しい版を起動すると自動で利用者に配られます）", latest.Tag, AppUpdate.Current.ToString(3)),
                                             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                             OpenUrl(latest.Url);
                     }
-                    else if (MessageBox.Show(this, L.F("新しい版（{0}）があります。今の版は {1} です。\n更新しますか？\n\nGitHub からダウンロードして確かめてから入れ替え、起動し直します（数十秒）。友達はその間もそのまま使えます。友達用アプリは、新しい版を起動すると自動で友達に配られます。", latest.Tag, AppUpdate.Current.ToString(3)),
+                    else if (MessageBox.Show(this, L.F("新しい版（{0}）があります。今の版は {1} です。\n更新しますか？\n\nGitHub からダウンロードして確かめてから入れ替え、起動し直します（数十秒）。利用者はその間もそのまま使えます。利用者用アプリは、新しい版を起動すると自動で利用者に配られます。", latest.Tag, AppUpdate.Current.ToString(3)),
                                              Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                         SelfUpdate(newer);
                 }));
