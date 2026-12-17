@@ -267,7 +267,7 @@ namespace Riftgate
                 "log", D("loglevel", "error", "access", "none"),
                 // 友達ごとの通信量を数える（VPS の中だけで読める）
                 "stats", D(),
-                "api", D("tag", "api", "listen", "127.0.0.1:" + ApiPort, "services", new[] { "StatsService" }),
+                "api", D("tag", "api", "listen", "127.0.0.1:" + ApiPort, "services", new[] { "StatsService", "HandlerService", "RoutingService" }),
                 "policy", D("levels", D("0", D("statsUserUplink", true, "statsUserDownlink", true, "statsUserOnline", true)),   // Online：今つないでいる送り元の IP（国を決めるため）
                             // 出口（VPS／家）ごとの通信量も数える（どちらから出たか確かめるため）
                             "system", D("statsOutboundUplink", true, "statsOutboundDownlink", true)),
@@ -345,7 +345,7 @@ namespace Riftgate
         // 出口の決まり：危ない通信は止める → 家から出す友達は家へ → ほかは VPS から
         public const string InfoHost = "info.riftgate";
         // サーバー用の設定の作り方の版。上げると、PC は次の読み取りのときにサーバーの設定を入れ直す
-        public const int ServerConfigVersion = 9;   // 9：今つないでいる送り元の IP を数える（statsUserOnline）。8：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える。7：上限のある友達の招待の鍵は、お知らせ係にしか届かない。 2：家から出すのは Web だけ、ほかは VPS から。3：家から出すのは YouTube だけ。4：YouTube は WARP から。5：家から出すのはゲームの動画用の ID だけ。6：WARP の入口を IPv4 に（IPv6 の無い VPS で止まらないように）
+        public const int ServerConfigVersion = 10;   // 10：再起動せず設定を反映するための Xray API を有効にする。9：今つないでいる送り元の IP を数える（statsUserOnline）。8：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える。7：上限のある友達の招待の鍵は、お知らせ係にしか届かない。 2：家から出すのは Web だけ、ほかは VPS から。3：家から出すのは YouTube だけ。4：YouTube は WARP から。5：家から出すのはゲームの動画用の ID だけ。6：WARP の入口を IPv4 に（IPv6 の無い VPS で止まらないように）
 
         // 「家から出す」で家から出す宛先（YouTube と、その動画・画像・API）
         static readonly string[] HomeDomains = { "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com", "ggpht.com", "youtubei.googleapis.com", "youtube.googleapis.com" };

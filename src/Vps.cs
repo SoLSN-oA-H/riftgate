@@ -289,7 +289,7 @@ namespace Riftgate
         // サーバーの中（127.0.0.1）でだけ待ち受け、外からは直接つながらない。友達は中継を通して、
         // info.riftgate という名前で届く（Xray がここへ回す）。使用量は自分の ID（UUID）を知っている人にしか見えない
         public const int DevicesInfoVersion = 12;   // デバイスの登録を受け付けるお知らせ係の版（これより前のサーバーには、招待の鍵の制限を入れない）
-        public const int InfoVersion = 28;   // 28：友達がデバイスの数を増やすよう頼む（more。PC の持ち主が許可した友達だけ。決めるのも PC の持ち主）。27：デバイスの種類に VR（vr）。同じデバイスが種類を知らせ直したら、種類だけ直す。26：Android の友達用アプリの配布（/client/android.json・/client/Riftgate.apk）。25：安全のための見直し（設定が変わる頼みは 1 時間に 6 回まで・再起動の前に通信量を控えに足す・再起動は 5 秒に 1 回まで・知らせは 1 分に 20 回まで・遅い接続を切る・geo.txt を安全に開く・広すぎる範囲を捨てる・Xray の管理用の窓口を守る）。24：国の判定の知らせですぐ動く係（where）を 2 秒に 1 回までにする（連打で重くならないように）。23：友達がいる国を国のコードで（place：auto / none / JP など。その国のサイトは中継を通さない）。国ごとの IP の範囲を配る（/cc/JP）。22：友達のアプリが国の判定を知らせたら、すぐ送り元の IP で国を決める（where。1 分待たない）。21：送り元の IP の国名（ipcc：JP など。表示だけ）。IP の登録機関の公開一覧から geo.py が 7 日ごとに作る。20：デバイスの送り元の IP で中国かを決め（ipc。IP は保存しない）、友達のアプリとホストに渡す。中国の IP の範囲（cn-ip.txt）は PC が置く。19：友達ごとの国（clients[].region）と、友達が自分で家から出すのを許可するか（home_ok。許可していなければ頼みを受けない）。18：友達のアプリが、そのデバイスの国の判定を知らせる（report）。デバイスごとの今月の通信量と速さも数える。17：使用量の返事に、友達がいる国（region：auto / cn / other。中国のときだけ中国のサイトなどを直接つなぐ）。16：使用量の返事に、このリンクのデバイスの一覧（友達のアプリの「デバイスを管理」）。15：台数がいっぱいのとき、新しいデバイスから、1 日使っていないデバイスを外せる（kick）。14：友達が自分のデバイスの登録を外せる（deactivate）。13：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える（strict）。12：デバイスの登録（1 つのリンクで使えるデバイスの数）。11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
+        public const int InfoVersion = 29;   // 29：出口の決まりと利用者の追加を、中継を再起動せずに反映する。28：友達がデバイスの数を増やすよう頼む（more。PC の持ち主が許可した友達だけ。決めるのも PC の持ち主）。27：デバイスの種類に VR（vr）。同じデバイスが種類を知らせ直したら、種類だけ直す。26：Android の友達用アプリの配布（/client/android.json・/client/Riftgate.apk）。25：安全のための見直し（設定が変わる頼みは 1 時間に 6 回まで・再起動の前に通信量を控えに足す・再起動は 5 秒に 1 回まで・知らせは 1 分に 20 回まで・遅い接続を切る・geo.txt を安全に開く・広すぎる範囲を捨てる・Xray の管理用の窓口を守る）。24：国の判定の知らせですぐ動く係（where）を 2 秒に 1 回までにする（連打で重くならないように）。23：友達がいる国を国のコードで（place：auto / none / JP など。その国のサイトは中継を通さない）。国ごとの IP の範囲を配る（/cc/JP）。22：友達のアプリが国の判定を知らせたら、すぐ送り元の IP で国を決める（where。1 分待たない）。21：送り元の IP の国名（ipcc：JP など。表示だけ）。IP の登録機関の公開一覧から geo.py が 7 日ごとに作る。20：デバイスの送り元の IP で中国かを決め（ipc。IP は保存しない）、友達のアプリとホストに渡す。中国の IP の範囲（cn-ip.txt）は PC が置く。19：友達ごとの国（clients[].region）と、友達が自分で家から出すのを許可するか（home_ok。許可していなければ頼みを受けない）。18：友達のアプリが、そのデバイスの国の判定を知らせる（report）。デバイスごとの今月の通信量と速さも数える。17：使用量の返事に、友達がいる国（region：auto / cn / other。中国のときだけ中国のサイトなどを直接つなぐ）。16：使用量の返事に、このリンクのデバイスの一覧（友達のアプリの「デバイスを管理」）。15：台数がいっぱいのとき、新しいデバイスから、1 日使っていないデバイスを外せる（kick）。14：友達が自分のデバイスの登録を外せる（deactivate）。13：前からいる友達は、デバイスを登録するまで招待の鍵のままで使える（strict）。12：デバイスの登録（1 つのリンクで使えるデバイスの数）。11：IP を変えたときの引っ越し先（move.json）。3：サーバーだけで通信量を数え、上限で止める係（usage.py）を追加。4：友達ごとの上限。5：ゲームの動画用の ID。6：友達が自分で出口を変える。7：家の出口の順番待ち。8：出口の切り替えの残り回数。9：お願いだけを読む軽い確認（requests）。10：家から出すサイトとアプリの一覧
         public const string InfoDir = "/var/lib/riftgate-info";
         public const int InfoPort = 10086;
         public const string InfoUser = "riftgate-info";   // お知らせ係だけのユーザー（Xray の設定や鍵は読めない）
@@ -559,17 +559,19 @@ S(('127.0.0.1', 10086), H).serve_forever()
         //  ・月が替わったら（UTC）数字を 0 に戻し、外していた友達を戻す
         //  ・友達のアプリに見せる使用量の表（usage.json）を作る
         public const string UsageScript =
-@"import datetime, fcntl, hashlib, json, os, re, shutil, stat, subprocess, sys, uuid
+@"import datetime, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, uuid
 os.umask(0o077)
 R = os.environ.get('RIFTGATE_TEST_ROOT', '')   # 手元で試すときだけ（ふつうは空）
 D = R + '/usr/local/etc/riftgate'
 C = D + '/config.json'
+DIRTY = D + '/config.pending'   # ディスクと動いている設定が揃ったことを確かめるまで残す
 L = D + '/limits.json'
 ST = D + '/usage-state.json'
 DV = D + '/devices.json'   # 友達ごとの登録したデバイス（サーバーが決める。PC は控えを持つ）
 REG = D + '/registered.json'   # 一度でもデバイスを登録した友達（全部外しても、招待の鍵だけでは出られないままにする）
 I = R + '/var/lib/riftgate-info'
 XRAY = os.environ.get('RIFTGATE_TEST_XRAY', '/opt/riftgate/xray')
+API = '127.0.0.1:' + (os.environ.get('RIFTGATE_TEST_API_PORT', '10085') if R else '10085')
 UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 UTAIL = re.compile(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
 KEY = re.compile(r'^[0-9a-f]{16}$')
@@ -750,7 +752,8 @@ def restart():
     with open(RS, 'a'):
         pass
     os.utime(RS)
-    subprocess.run(['systemctl', 'restart', 'riftgate'])
+    return subprocess.run(['systemctl', 'restart', 'riftgate']).returncode == 0 \
+        and subprocess.run(['systemctl', 'is-active', '--quiet', 'riftgate']).returncode == 0
 
 def owner(email):  # 'v:'+友達、'd:'+デバイス+':'+友達、'v:'+デバイス+':'+友達 は、その友達の分として数える
     m = UTAIL.search(email)
@@ -1041,20 +1044,137 @@ def apply_devices(cfg, dv, mx, over, strict):
     cfg['routing']['rules'] = new_rules
     return changed
 
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+def config_parts(cfg):
+    cfg = dict(cfg)
+    routing = dict(cfg['routing'])
+    rules = routing.pop('rules', [])
+    cfg['routing'] = routing
+    inbounds = []
+    client_sets = []
+    for item in cfg['inbounds']:
+        item = dict(item)
+        clients = None
+        if isinstance(item.get('settings'), dict) and 'clients' in item['settings']:
+            settings = dict(item['settings'])
+            entries = settings.pop('clients')
+            clients = {u['email']: u for u in entries}
+            if len(clients) != len(entries) or any(not isinstance(e, str) or not e for e in clients):
+                raise ValueError('ambiguous clients')
+            item['settings'] = settings
+        inbounds.append(item)
+        client_sets.append(clients)
+    cfg['inbounds'] = inbounds
+    return canonical(cfg), rules, client_sets
+
+def xray_api(cmd, *args):
+    result = subprocess.run([XRAY, 'api', cmd, '--server=' + API, '-timeout=3', *args],
+                            capture_output=True, encoding='utf-8', timeout=8, check=True)
+    return result.stdout
+
+def rule_summary(rules):  # lsrules は条件ではなく、ルール名と出口名だけを返す
+    return [{k: r[src] for k, src in (('ruleTag', 'ruleTag'), ('tag', 'outboundTag')) if r.get(src)} for r in rules]
+
+def tagged_rules(rules):
+    # タグがないルールも、タグを変えずに条件だけ変えたルールも、順番と内容に対応した名前で確かめる。
+    # config.json のルール名は変えない（usage.py は invite-block を目印にする）。
+    return [dict(r, ruleTag='riftgate-' + str(i) + '-' + hashlib.sha256(canonical(r).encode()).hexdigest())
+            for i, r in enumerate(rules)]
+
+def apply_live(old, cfg):  # 鍵は呼ぶ側が持つ。False ならディスク上の新しい設定で再起動する。
+    try:
+        before, old_rules, old_sets = config_parts(old)
+        after, rules, client_sets = config_parts(cfg)
+        if before != after:
+            return False
+        adds = []
+        for inbound, have, want in zip(cfg['inbounds'], old_sets, client_sets):
+            if (have is None) != (want is None):
+                return False
+            if have is None:
+                continue
+            if any(e not in want or canonical(want[e]) != canonical(u) for e, u in have.items()):
+                return False
+            added = [u for e, u in want.items() if e not in have]
+            if not added:
+                continue
+            if inbound['protocol'] != 'vless' or not inbound.get('tag'):
+                return False
+            # API の読み戻しで確かめられる形だけを追加する（Riftgate の利用者とデバイスの形）。
+            if any(set(u) - {'email', 'id', 'flow'} or not UUID.fullmatch(u['id']) for u in added):
+                return False
+            if len({e.lower() for e in want}) != len(want) or len({u['id'].lower() for u in want.values()}) != len(want):
+                return False
+            adds.append((inbound, want, added))
+        def blocked(rs):
+            return {u for r in rs if r.get('ruleTag') == 'invite-block' for u in (r.get('user') or [])}
+        if blocked(rules) - blocked(old_rules):
+            return False   # 招待の鍵を止める変更は、今つながっている分も切るため再起動する
+        live = json.loads(xray_api('lsrules')).get('rules', [])
+        if live not in (rule_summary(old_rules), rule_summary(tagged_rules(old_rules))):
+            return False
+        # 動いている利用者が、古い設定の利用者と同じか確かめる（前の更新が途中で止まり、消したはずの利用者が残っている、などを見逃さない）
+        for inbound, have in zip(old['inbounds'], old_sets):
+            if have is None:
+                continue
+            if inbound.get('protocol') != 'vless' or not inbound.get('tag'):
+                return False
+            users = json.loads(xray_api('inbounduser', '-tag=' + inbound['tag'])).get('users') or []
+            now_live = {u.get('email'): (u.get('account') or {}).get('id') for u in users}
+            if len(now_live) != len(users) or now_live != {e: u.get('id') for e, u in have.items()}:
+                return False
+        with tempfile.TemporaryDirectory(dir=D) as tmp:
+            path = tmp + '/api.json'
+            if canonical(old_rules) != canonical(rules):
+                tagged = tagged_rules(rules)
+                # 置き換えは負荷分散の定義も作り直す。rules だけでなく routing 全体を渡す。
+                # 先に出口の制限を入れ、そのあと利用者を追加する。
+                save(path, {'routing': dict(cfg['routing'], rules=tagged)})
+                if json.loads(xray_api('adrules', path)) != {}:
+                    return False
+                if json.loads(xray_api('lsrules')).get('rules', []) != rule_summary(tagged):
+                    return False
+            if adds:
+                save(path, {'inbounds': [dict(i, settings=dict(i['settings'], clients=added)) for i, _, added in adds]})
+                count = sum(len(added) for _, _, added in adds)
+                # adu は一部の追加が失敗しても終了コード 0 を返す。件数と API の実データで確かめる。
+                if 'Added ' + str(count) + ' user(s) in total.' not in xray_api('adu', path).splitlines():
+                    return False
+                for inbound, want, added in adds:
+                    users = json.loads(xray_api('inbounduser', '-tag=' + inbound['tag']))['users']
+                    accounts = {u['email']: u['account'] for u in users}
+                    if len(accounts) != len(users) or accounts.keys() != want.keys():
+                        return False
+                    if any(accounts[u['email']].get('id') != u['id'] or
+                           accounts[u['email']].get('flow', '') != u.get('flow', '') for u in added):
+                        return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return False
+
 def write_config(cfg):
     tmp = D + '/usage.new.json'
     save(tmp, cfg)
-    if subprocess.run([XRAY, 'run', '-test', '-c', tmp], capture_output=True).returncode == 0:
-        if not R:
-            shutil.chown(tmp, 'root', 'nogroup')
-            os.chmod(tmp, 0o640)
-        os.replace(tmp, C)
-        restart()
+    if subprocess.run([XRAY, 'run', '-test', '-c', tmp], capture_output=True).returncode != 0:
+        os.remove(tmp)
+        return False
+    old = None if os.path.exists(DIRTY) else load(C, None)
+    if not R:
+        shutil.chown(tmp, 'root', 'nogroup')
+        os.chmod(tmp, 0o640)
+    with open(DIRTY, 'a'):
+        pass
+    os.replace(tmp, C)
+    if apply_live(old, cfg) or restart():
+        os.unlink(DIRTY)
         return True
-    os.remove(tmp)
     return False
 
 mode = sys.argv[1] if len(sys.argv) > 1 else 'tick'
+if mode == 'apply':   # PC が古い設定の控えを渡す。呼ぶ側が鍵を持ち、失敗時は再起動する。
+    sys.exit(0 if len(sys.argv) == 3 and apply_live(load(sys.argv[2], None), load(C, None)) else 1)
 if mode == 'bank':   # 再起動の前に通信量を控えに足す（呼ぶ側が鍵を持っているときだけ使う。ここでは鍵を取らない）
     try:
         bank()
@@ -1073,14 +1193,46 @@ if mode == 'where':   # 続けて知らせが来ても 2 秒に 1 回まで（�
     with open(WS, 'a'):
         pass
     os.utime(WS)
+import fcntl
 lock = open(R + '/run/riftgate.lock', 'a')
 fcntl.flock(lock, fcntl.LOCK_EX)  # PC からの書き換え・期限切れ処理と重ならないように
+if mode in ('tick', 'collect') and os.path.isfile(DIRTY) and os.path.isfile(C) and restart():
+    os.unlink(DIRTY)  # 前回の更新が中断された場合、ディスクにある設定で揃える
 if mode == 'requests':  # PC が 20 秒ごとに呼ぶ軽い確認：お願いだけを渡す（通信量には触らない）
     print(json.dumps({'req': take_requests(), 'more': take_more()}))
     sys.exit(0)
 now = datetime.datetime.now(datetime.timezone.utc)
 stamp = now.strftime('%Y-%m-%dT%H:%M:%SZ')
 month = now.strftime('%Y-%m')
+
+if mode == 'expire':  # 期限を過ぎた利用者を「家から出す」の決まりから外す
+    path = D + '/home-until.json'
+    until, cfg = load(path, {}), load(C, None)
+    if not isinstance(until, dict) or not isinstance(cfg, dict):
+        sys.exit(0)
+    def due(t):
+        try:
+            return datetime.datetime.fromisoformat(t.replace('Z', '+00:00')) <= now
+        except Exception:
+            return True
+    expired = {u for u, t in until.items() if due(t)}
+    if not expired:
+        sys.exit(0)
+    old_rules = cfg['routing']['rules']
+    rules = []
+    for r in old_rules:
+        if r.get('outboundTag') == 'home' and 'user' in r:
+            users = [x for x in r['user'] if x not in expired and x[-36:] not in expired]
+            if not users:
+                continue  # 空の決まりは全員に当たるので消す
+            r = dict(r, user=users)
+        rules.append(r)
+    cfg['routing']['rules'] = rules
+    if (rules != old_rules or os.path.isfile(DIRTY)) and not write_config(cfg):
+        sys.exit(1)
+    save(path, {u: t for u, t in until.items() if u not in expired})
+    print('returned to VPS:', len(expired))
+    sys.exit(0)
 
 if mode == 'activate':  # 友達のアプリからの「このデバイスを登録して」（お知らせ係が置く。届いたらすぐ動く）
     lim = load(L, None)
@@ -1509,11 +1661,11 @@ TasksMax=64
 WantedBy=multi-user.target
 "));
             sb.Append("RIFTGATE_EOF\n");
-            // 期限切れ処理も最新にする（ゲームの動画用の ID にも対応した版）
-            sb.Append("cat > /opt/riftgate/expire.py <<'RIFTGATE_EOF'\n").Append(ExpireScript.Replace("\r\n", "\n")).Append("RIFTGATE_EOF\n");
-            // 通信量係（root で動く：Xray の設定を書き換えて再起動するため。PC がオフでも上限で止める）
+            // 通信量係（root で動く：Xray の設定を反映するため。PC がオフでも上限で止める）
             sb.Append("cat > /opt/riftgate/usage.py <<'RIFTGATE_EOF'\n").Append(UsageScript.Replace("\r\n", "\n")).Append("RIFTGATE_EOF\n");
             sb.Append("chmod 644 /opt/riftgate/usage.py\n");
+            // 初期設定時の期限切れ処理を、通信量係と共通の更新処理に切り替える。
+            sb.Append("cat > /opt/riftgate/expire.py <<'RIFTGATE_EOF'\nimport os, sys\nos.execv(sys.executable, [sys.executable, '/opt/riftgate/usage.py', 'expire'])\nRIFTGATE_EOF\n");
             sb.Append("cat > /etc/systemd/system/riftgate-usage.service <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: count usage and apply monthly limits\n\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=10min\nMemoryMax=512M\nExecStart=/usr/bin/python3 /opt/riftgate/usage.py tick\nRIFTGATE_EOF\n");
             sb.Append("cat > /etc/systemd/system/riftgate-usage.timer <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate usage check\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\nAccuracySec=10s\n\n[Install]\nWantedBy=timers.target\nRIFTGATE_EOF\n");
             sb.Append("systemctl daemon-reload\n");
@@ -1531,8 +1683,18 @@ WantedBy=multi-user.target
             // 中継が続けて再起動しても、systemd に止められないようにする（止まると、PC が直すまで全員つながらない。間隔は usage.py が 5 秒あける）
             sb.Append("mkdir -p /etc/systemd/system/riftgate.service.d\n");
             sb.Append("printf '[Unit]\\nStartLimitIntervalSec=0\\n' > /etc/systemd/system/riftgate.service.d/limit.conf\n");
-            // Xray の管理用の窓口（127.0.0.1:" + XrayConfig.ApiPort + "）には、お知らせ係と Xray 自身（nobody）からはつながせない（root と SSH の利用者だけ）
-            sb.Append("cat > /opt/riftgate/fw.sh <<'RIFTGATE_EOF'\n#!/bin/sh\ncommand -v iptables >/dev/null 2>&1 || exit 0\nfor u in riftgate-info nobody; do\n  id -u \"$u\" >/dev/null 2>&1 || continue\n  iptables -C OUTPUT -o lo -p tcp --dport " + XrayConfig.ApiPort + " -m owner --uid-owner \"$u\" -j REJECT 2>/dev/null || iptables -I OUTPUT -o lo -p tcp --dport " + XrayConfig.ApiPort + " -m owner --uid-owner \"$u\" -j REJECT\ndone\nexit 0\nRIFTGATE_EOF\n");
+            // Xray の管理用の窓口（127.0.0.1:" + XrayConfig.ApiPort + "）には、root と sudo のできる利用者（SSH の利用者）だけをつながせる。
+            // 窓口からは利用者の ID の読み出し・利用者の追加・出口の決まりの書き換えもできるため。
+            // ・まず、お知らせ係・nobody・システム用の利用者（uid 1〜999）を、簡単な書き方で止める（どの iptables でも効く）
+            // ・そのうえで、root と sudo の仲間以外を止める鎖（riftgate-api）を作る。作れなかったら鎖は空にして、上の止め方だけ残す（root まで止めないように）
+            string P = XrayConfig.ApiPort.ToString();
+            sb.Append("cat > /opt/riftgate/fw.sh <<'RIFTGATE_EOF'\n#!/bin/sh\ncommand -v iptables >/dev/null 2>&1 || { echo 'iptables not found' >&2; exit 1; }\nrc=0\n" +
+                      "for u in riftgate-info nobody; do\n  id -u \"$u\" >/dev/null 2>&1 || continue\n  iptables -C OUTPUT -o lo -p tcp --dport " + P + " -m owner --uid-owner \"$u\" -j REJECT 2>/dev/null || iptables -I OUTPUT -o lo -p tcp --dport " + P + " -m owner --uid-owner \"$u\" -j REJECT || rc=1\ndone\n" +
+                      "iptables -C OUTPUT -o lo -p tcp --dport " + P + " -m owner --uid-owner 1-999 -j REJECT 2>/dev/null || iptables -I OUTPUT -o lo -p tcp --dport " + P + " -m owner --uid-owner 1-999 -j REJECT || rc=1\n" +
+                      "iptables -N riftgate-api 2>/dev/null || iptables -F riftgate-api || exit 1\n" +
+                      "if iptables -A riftgate-api -m owner --uid-owner 0 -j RETURN && iptables -A riftgate-api -m owner --gid-owner sudo --suppl-groups -j RETURN && iptables -A riftgate-api -j REJECT; then\n" +
+                      "  iptables -C OUTPUT -o lo -p tcp --dport " + P + " -j riftgate-api 2>/dev/null || iptables -I OUTPUT -o lo -p tcp --dport " + P + " -j riftgate-api || rc=1\n" +
+                      "else\n  iptables -F riftgate-api; echo 'riftgate-api chain not supported; only system users are blocked' >&2; rc=1\nfi\nexit $rc\nRIFTGATE_EOF\n");
             sb.Append("chmod 755 /opt/riftgate/fw.sh\n");
             sb.Append("cat > /etc/systemd/system/riftgate-fw.service <<'RIFTGATE_EOF'\n[Unit]\nDescription=Riftgate: keep the Xray API port away from service users\nAfter=network.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh /opt/riftgate/fw.sh\n\n[Install]\nWantedBy=multi-user.target\nRIFTGATE_EOF\n");
             sb.Append("systemctl daemon-reload\n");
@@ -1594,7 +1756,7 @@ MemoryMax=256M
             return sb.ToString();
         }
 
-        // VPS で 1 分ごとに動く：期限が過ぎた友達を「家から出す」の決まりから外す
+        // 初期設定で入れる期限切れ処理。通信量係を入れたあとは usage.py expire に切り替える。
         public const string ExpireScript =
 @"import datetime, fcntl, json, os, shutil, subprocess, sys
 os.umask(0o077)
@@ -1906,7 +2068,7 @@ WantedBy=multi-user.target
             return ValidIp(first) ? first : null;
         }
 
-        // 友達の追加・削除のあと、VPS の設定を入れ替えて再起動する。
+        // VPS の設定を入れ替える。出口の決まりと利用者の追加は、動いている Xray に反映できれば再起動しない。
         // 1 行目に Xray の設定、2 行目に「家から出す」の期限の表を送る。VPS の期限切れ処理とはロックで順番にする
         // 3 行目は今月の上限の表（limits.json）。Xray の設定と同じロックの中で書き換え、サーバーの通信量係が古い上限で止めないようにする
         public static void PushConfig(string ip, string json, string homeUntilJson, string limitsJson)
@@ -1914,17 +2076,24 @@ WantedBy=multi-user.target
             if (json.Contains("\n") || homeUntilJson.Contains("\n") || limitsJson.Contains("\n")) throw new Exception(L.T("設定の形が正しくありません"));
             string D = CloudInit.Dir;
             string cmd =
-                "umask 077; exec 9>" + CloudInit.Lock + "; flock 9; " +
+                "umask 077; exec 9>" + CloudInit.Lock + "; flock 9 || exit 1; " +
                 "IFS= read -r c; IFS= read -r h; IFS= read -r l; " +
                 @"printf '%s\n' ""$l"" > " + D + "/limits.new && mv " + D + "/limits.new " + D + "/limits.json; " +
                 // Windows から送ると先頭に BOM が付くことがあるので取り除く
                 @"printf '%s\n' ""$c"" | sed '1s/^\xEF\xBB\xBF//' > " + D + "/new.json; " +
                 @"printf '%s\n' ""$h"" > " + D + "/home-until.new; " +
                 "out=$(/opt/riftgate/xray run -test -c " + D + "/new.json 2>&1) || { echo \"$out\" | tail -n 3; rm -f " + D + "/new.json " + D + "/home-until.new; exit 1; }; " +
-                "install -m 640 -o root -g nogroup " + D + "/new.json " + D + "/config.json && rm -f " + D + "/new.json && " +
+                "pending=" + D + "/config.pending; prev=; trap 'if [ -n \"$prev\" ]; then rm -f -- \"$prev\"; fi' EXIT; " +
+                "if [ ! -e \"$pending\" ] && [ -f " + D + "/config.json ]; then " +
+                "prev=$(mktemp " + D + "/config.prev.XXXXXX) && cp " + D + "/config.json \"$prev\" || exit 1; fi; " +
+                "chown root:nogroup " + D + "/new.json && chmod 640 " + D + "/new.json && " +
+                // 期限の表を先に入れる（途中で止まっても、家から出す決まりだけ残って期限切れで外れない、ということがないように）
                 "mv " + D + "/home-until.new " + D + "/home-until.json && " +
-                "{ if grep -q \"mode == 'bank'\" /opt/riftgate/usage.py 2>/dev/null; then /usr/bin/python3 /opt/riftgate/usage.py bank >/dev/null 2>&1; fi; true; } && " +
-                "systemctl restart riftgate && systemctl is-active riftgate && " +
+                ": > \"$pending\" && mv " + D + "/new.json " + D + "/config.json && " +
+                "{ if [ -n \"$prev\" ] && grep -q \"mode == 'apply'\" /opt/riftgate/usage.py 2>/dev/null && " +
+                "/usr/bin/python3 /opt/riftgate/usage.py apply \"$prev\" && systemctl is-active --quiet riftgate; then true; else " +
+                "if grep -q \"mode == 'bank'\" /opt/riftgate/usage.py 2>/dev/null; then /usr/bin/python3 /opt/riftgate/usage.py bank >/dev/null 2>&1; fi; " +
+                "systemctl restart riftgate; fi; } && systemctl is-active riftgate && rm -f -- \"$pending\" && " +
                 "{ exec 9>&-; if [ -f /opt/riftgate/usage.py ]; then /usr/bin/python3 /opt/riftgate/usage.py tick >/dev/null 2>&1; fi; true; }";
             var r = Exec(ip, cmd, json + "\n" + homeUntilJson + "\n" + limitsJson + "\n", 90);
             if (r.Item1 != 0) throw new Exception(L.T("サーバーの設定の書き換えに失敗しました: ") + r.Item2);
