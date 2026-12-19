@@ -444,12 +444,6 @@ namespace Riftgate
             if (sel.Count > 0) foreach (var x in sel) lvFriends.Items[x].Selected = true;
             else if (lvFriends.Items.Count > 0) lvFriends.Items[0].Selected = true;
             lvFriends.EndUpdate();
-            // 最後の列を一覧の右端まで広げる（見出しの右に、列の無い黒い所が残らないように。縦のスクロールバーが出たらその分狭める）
-            int others = 0;
-            for (int c = 0; c < lvFriends.Columns.Count - 1; c++) others += lvFriends.Columns[c].Width;
-            var lastCol = lvFriends.Columns[lvFriends.Columns.Count - 1];
-            int fill = lvFriends.ClientSize.Width - others;
-            if (fill >= 60 && lastCol.Width != fill) lastCol.Width = fill;
             int autoCount = S.Friends.Count(f => !f.CapGb.HasValue);
             bool anyFixed = autoCount < S.Friends.Count;
             string capRule = S.Friends.Count == 0 ? "" :
@@ -499,9 +493,13 @@ namespace Riftgate
                 btnRotate.SetBounds(410, 52, 168, 34);
             }
             grpFriends.Top = grpServer.Bottom + 10;
-            lblCap.Top = 228;
             // 友達の欄は、下の説明（上限の決まり・枠を超えたときの警告）の長さに合わせる
             lblCap.Height = Math.Max(22, lblCap.GetPreferredSize(new Size(lblCap.Width, 0)).Height);
+            // 一覧は人数に合わせて伸ばす（rest：窓の中の、一覧のほかの高さ。下の並べ方と合わせること）
+            int rest = grpFriends.Top + lvFriends.Top + 8 + btnAdd.Height + 8 + lblCap.Height + 12 + 12 + 34 + 14;
+            FitFriendList(WorkArea().Height - (Height - ClientSize.Height) - rest);
+            btnAdd.Top = btnManage.Top = lvFriends.Bottom + 8;
+            lblCap.Top = btnAdd.Bottom + 8;
             grpFriends.Height = lblCap.Bottom + 12;
             // 下の段：Windows と一緒に起動・アップデート・接続テスト・ログ・明るさ（どれも 1 回押すだけなので、そのまま出す）
             int y = grpFriends.Bottom + 12;
@@ -513,8 +511,54 @@ namespace Riftgate
             int wt = W(btnTest, 72); btnTest.SetBounds(x -= wt + 6, y, wt, 34);
             int wu = W(btnUpdate, 72); btnUpdate.SetBounds(x -= wu + 6, y, wu, 34);
             chkAuto.SetBounds(20, y + 3, Math.Max(120, x - 26), 28);
-            ClientSize = new Size(806, y + 34 + 14);
+            var size = new Size(806, y + 34 + 14);
+            if (ClientSize != size) { ClientSize = size; keepOnScreen = true; }
+            KeepOnScreen();
         }
+
+        const int MinListHeight = 150, MaxRows = 12;   // 一覧の高さ：少ないときは今までと同じ、多いときは 12 人分まで（それより多ければスクロール）
+        bool keepOnScreen;   // 窓の高さを変えたあと、まだ画面に収まる位置に直していない
+
+        Rectangle WorkArea() => Screen.FromRectangle(WindowState == FormWindowState.Normal ? Bounds : RestoreBounds).WorkingArea;
+
+        // 一覧の高さを人数に合わせる（max：画面に収まる高さ）。行の高さは文字の大きさで変わるので、実際の行を測る（測れるのは画面ができてから）
+        void FitFriendList(int max)
+        {
+            int n = lvFriends.Items.Count, h = MinListHeight;
+            if (n > 0 && lvFriends.IsHandleCreated)
+            {
+                int head = lvFriends.GetItemRect(lvFriends.TopItem?.Index ?? 0).Top;   // 一番上に見えている行の上の端 = 見出しの高さ
+                h = head + lvFriends.GetItemRect(0).Height * Math.Min(n, MaxRows) + SystemInformation.Border3DSize.Height * 2 + 2;
+            }
+            h = Math.Max(MinListHeight, Math.Min(h, max));
+            if (lvFriends.Height != h) lvFriends.Height = h;
+            // 最後の列を一覧の右端まで広げる（見出しの右に、列の無い黒い所が残らないように。縦のスクロールバーが出たらその分狭める）
+            int others = 0;
+            for (int c = 0; c < lvFriends.Columns.Count - 1; c++) others += lvFriends.Columns[c].Width;
+            var lastCol = lvFriends.Columns[lvFriends.Columns.Count - 1];
+            int fill = lvFriends.ClientSize.Width - others;
+            if (fill >= 60 && lastCol.Width != fill) lastCol.Width = fill;
+        }
+
+        // 伸ばした窓の下の端が画面からはみ出したら、上へずらす（隠しているとき・最小化しているときは、次に開いたときに直す）
+        void KeepOnScreen()
+        {
+            if (!keepOnScreen || !Visible || WindowState != FormWindowState.Normal) return;
+            keepOnScreen = false;
+            var wa = WorkArea();
+            if (Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            LayoutMain();        // ここで初めて行の高さを測れる
+            CenterToScreen();    // 伸びた分も入れて真ん中に
+        }
+
+        // 隠している間に並べ直すと、サーバーの欄の高さを取り違える（中の部品が「見えない」と答えるため）。開いたときに並べ直す
+        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible && IsHandleCreated) LayoutMain(); }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); if (keepOnScreen && IsHandleCreated) BeginInvoke((Action)KeepOnScreen); }   // 最小化から戻る途中は、まだ位置が決まっていない
 
         List<Friend> manageFriends = new List<Friend>();
 
