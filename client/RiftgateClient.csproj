@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.17.10</Version>
+    <Version>1.17.11</Version>
     <Product>Riftgate Client</Product>
     <!-- 公開する exe に、作った PC のパス（ユーザー名を含む）が入らないように -->
     <DebugType>none</DebugType>
@@ -28,12 +28,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- build.ps1 が vendor\xray に用意する -->
-    <EmbeddedResource Include="..\vendor\xray\xray.exe" LogicalName="bin.xray.exe" />
-    <EmbeddedResource Include="..\vendor\xray\geoip.dat" LogicalName="bin.geoip.dat" />
-    <EmbeddedResource Include="..\vendor\xray\geosite.dat" LogicalName="bin.geosite.dat" />
+    <!-- build.ps1 が vendor\xray に用意する（圧縮したものと、広げた後の中身の SHA256） -->
+    <EmbeddedResource Include="..\vendor\xray\sha256.txt" LogicalName="bin.sha256.txt" />
+    <EmbeddedResource Include="..\vendor\xray\xray.exe.gz" LogicalName="bin.xray.exe.gz" />
+    <EmbeddedResource Include="..\vendor\xray\geoip.dat.gz" LogicalName="bin.geoip.dat.gz" />
+    <EmbeddedResource Include="..\vendor\xray\geosite.dat.gz" LogicalName="bin.geosite.dat.gz" />
     <!-- 全局モード（TUN）用。Xray の公式パッケージに入っている、WireGuard LLC 署名のもの -->
-    <EmbeddedResource Include="..\vendor\xray\wintun.dll" LogicalName="bin.wintun.dll" />
+    <EmbeddedResource Include="..\vendor\xray\wintun.dll.gz" LogicalName="bin.wintun.dll.gz" />
     <!-- QR コード（「Android で使う」）。exe に埋め込み、実行時に読み込む（exe 1 つで配るため。ホストと同じもの） -->
     <EmbeddedResource Include="$(NuGetPackageRoot)qrcoder\1.6.0\lib\net40\QRCoder.dll" LogicalName="lib.QRCoder.dll" />
   </ItemGroup>

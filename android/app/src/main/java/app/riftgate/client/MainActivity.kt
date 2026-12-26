@@ -96,9 +96,9 @@ class MainActivity : Activity() {
         build()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
-        if (RiftVpnService.running) state = "on"
+        follow()
         refresh()
-        ui.post(tick)
+        startTick()
         receive(intent)
         Thread { Update.cleanup(applicationContext) }.start()
     }
@@ -150,6 +150,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume(); shown = true
+        refresh()
+        startTick()
         Update.onResult = { r -> ui.post {
             updText = when (r) {
                 Update.ABORTED -> null   // 自分で取りやめた
@@ -178,7 +180,7 @@ class MainActivity : Activity() {
         Update.confirm = null
         try { startActivity(c) } catch (e: Exception) { updText = L.t("アップデートできませんでした。もう一度押してください。"); refresh() }
     }
-    override fun onPause() { shown = false; liveLast = null; rateUp = -1.0; rateDown = -1.0; super.onPause() }
+    override fun onPause() { shown = false; liveLast = null; rateUp = -1.0; rateDown = -1.0; showLive(); super.onPause() }
 
     override fun onDestroy() {
         ui.removeCallbacks(tick)
@@ -187,14 +189,17 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // 1 秒ごとに表示を合わせる（通知から切られたときなど）。つないでいる間は 1 分ごとに使用量を読む
+    // 1 秒ごとに、変わったところがあれば表示を合わせる（通知から切られたときなど）。つないでいる間は 1 分ごとに使用量を読む。
+    // 画面が後ろにあって、つないでもいないときは止める（前に出たとき・つながったときに startTick で動かし直す）
+    private fun startTick() { ui.removeCallbacks(tick); if (!isDestroyed) ui.post(tick) }
     private val tick = object : Runnable {
         override fun run() {
             if (state == "on" && !RiftVpnService.running) state = "off"
+            follow()
             if (state == "on" && System.currentTimeMillis() - lastUsageAt > 60_000) loadUsage()
             if (state == "on" && shown) live()
-            refresh()
-            ui.postDelayed(this, 1000)
+            if (screenKey() != drawn) refresh()
+            if (shown || state == "on") ui.postDelayed(this, 1000)
         }
     }
 
@@ -282,7 +287,23 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    // 画面が作り直された（ダークモードの切り替え・戻るボタンなど）とき、前の画面が始めた接続に表示を合わせる
+    private fun follow() {
+        if (!RiftVpnService.running) stopping = false
+        if (state == "off" && pending) { following = true; state = "connecting" }
+        // 画面の操作によらず動いている（つないだ後に画面が作り直された・常時オン VPN でシステムが始めた）
+        if (state == "off" && RiftVpnService.running && !stopping && failure == null) { state = "on"; notice = null; latency = 0; lastUsageAt = 0; resetLive(); return }
+        if (state != "off" && !following) return   // この画面が自分で始めた接続は、begin が結果を出す
+        if (confirmed && RiftVpnService.running) { following = false; state = "on"; notice = null; latency = 0; lastUsageAt = 0; resetLive() }
+        else if (following && !pending) { following = false; state = if (failure != null) "ng" else "off"; notice = failure }
+    }
+
+    // refresh が画面に出すもの。前に出したときと同じなら、描き直さない（refresh で使う値を足したら、ここにも足す）
+    private fun screenKey(): List<Any?> = listOf(prefs.link, prefs.lastPlace, L.lang, state, notice, latency, usage, upd, updText, managing)
+    private var drawn: List<Any?>? = null
+
     private fun refresh() {
+        drawn = screenKey()
         val l = VlessLink.parse(prefs.link)
         val has = l != null
         help.visibility = if (has) View.GONE else View.VISIBLE
@@ -303,8 +324,7 @@ class MainActivity : Activity() {
         updateLink.visibility = if (has && u0 != null) View.VISIBLE else View.GONE
         if (u0 != null) updateLink.text = updText ?: L.f("アップデート（新しい版：%s）", u0.name)
         liveLine.visibility = if (has && state == "on") View.VISIBLE else View.GONE
-        if (has && state == "on") liveLine.text = (if (latency > 0) L.t("遅延：") + latency + " ms　　" else "") +
-            L.t("今の速さ：") + (if (rateDown >= 0) "↓ " + rate(rateDown) + "　↑ " + rate(rateUp) else "－")
+        if (has && state == "on") showLive()
         val u = usage
         usageLine.visibility = if (has && u != null) View.VISIBLE else View.GONE
         if (u != null) usageLine.text = L.t("今月の使用量：") + size(u.used) + " / " + size(u.cap) +
@@ -328,6 +348,11 @@ class MainActivity : Activity() {
                 else -> Color.rgb(0x1E, 0x88, 0x5A)
             })
         }
+    }
+
+    private fun showLive() {
+        liveLine.text = (if (latency > 0) L.t("遅延：") + latency + " ms　　" else "") +
+            L.t("今の速さ：") + (if (rateDown >= 0) "↓ " + rate(rateDown) + "　↑ " + rate(rateUp) else "－")
     }
 
     private fun set(title: String, color: Int, d: String) { status.text = title; status.setTextColor(color); detail.text = d }
@@ -387,7 +412,19 @@ class MainActivity : Activity() {
     @Volatile private var settleUntil = 0L
     private val MORE_PICK = "+more"   // 台数がいっぱいの画面で「台数を増やしてもらう」を選んだ（デバイスの印は 16 進の 12 文字なので重ならない）
     @Volatile private var clearedId: String? = null   // 断られて登録し直す前の、このデバイスの ID
-    @Volatile private var gen = 0   // つなぐ処理の世代（切ってすぐつなぎ直したとき、前の処理が新しい処理を邪魔しないように）
+    private var following = false   // 前の画面が始めた接続の結果を待っている
+
+    // つなぐ処理の状態。処理は画面が作り直されても続くので、画面ではなくアプリに 1 つ持つ（書き換えるのは画面のスレッドと、今の世代の処理だけ）
+    private companion object {
+        @Volatile var gen = 0              // つなぐ処理の世代（切ってすぐつなぎ直したとき、前の処理が新しい処理を邪魔しないように）
+        @Volatile var pendingGen = -1      // つないでいる途中の世代（登録が済んでから、結果が出るまで。登録中は画面で選んでもらうことがあるので入れない）
+        val pending get() = pendingGen == gen
+        // 世代の確認と印を付けるのを分けない（間に新しい接続が始まると、古い処理が新しい印を上書きするため）
+        @Synchronized fun claim(g: Int): Boolean { if (g != gen) return false; pendingGen = g; return true }
+        @Volatile var stopping = false     // 切ったが、中継（サービス）がまだ止まりきっていない
+        @Volatile var confirmed = false    // 中継を通ってネットに出られることを確かめた
+        @Volatile var failure: String? = null   // つながらなかった理由
+    }
 
     // このデバイスの登録を確かめる。まだなら、招待の鍵（リンクの ID）でサーバーに頼み、このデバイス専用の ID をもらう。
     // 登録できない（台数がいっぱい）ときは理由を返す。古いサーバー・返事が無いときは null（リンクの ID のままつなぐ）
@@ -449,12 +486,14 @@ class MainActivity : Activity() {
         state = "connecting"; notice = null; refresh()
         RiftVpnService.lastError = null
         val myGen = ++gen
+        following = false; confirmed = false; failure = null; stopping = false
         Thread {
             val regError = register(l)
             if (regError != null) {
-                ui.post { if (state == "connecting") { state = "ng"; notice = regError; refresh() } }
+                ui.post { if (myGen == gen && state == "connecting") { state = "ng"; notice = regError; refresh() } }
                 return@Thread
             }
+            if (state != "connecting" || !claim(myGen)) return@Thread   // 登録している間に切られた・作り直した画面でつなぎ直された
             // 友達がいる国を決める（Google への試しに数秒かかることがあるので、下の 15 秒の待ち時間の前に）
             seenIpc = prefs.lastIpc
             seenIpcc = prefs.lastIpcc
@@ -462,7 +501,7 @@ class MainActivity : Activity() {
             android.util.Log.i("Riftgate", "rules: " + (if (place == "") "all via relay" else place) + " (" + rulesWhy + ")")
             prefs.lastPlace = place
             prefs.lastWhy = Place.code(rulesWhy)   // 知らせたかも「まだ」に戻る
-            if (state != "connecting") return@Thread   // 決めている間に切られた
+            if (myGen != gen || state != "connecting") return@Thread   // 決めている間に切られた
             RiftVpnService.start(this)
             // 中継が動き始めるのを待つ（最大 15 秒）
             val until = System.currentTimeMillis() + 15_000
@@ -486,15 +525,17 @@ class MainActivity : Activity() {
                     clearedId = prefs.deviceFor(l.id)?.id   // 同じ ID が返ってきたら、サーバーは中継を入れ直さないので待たない
                     prefs.clearDevice(); prefs.setUnlimited(null)
                     reRegistered = true
-                    ui.post { if (state == "connecting") { state = "off"; begin() } }
+                    ui.post { if (myGen == gen && state == "connecting") { state = "off"; begin() } }
                     return@Thread
                 }
                 why = if (err != null && !RiftVpnService.running) L.t("中継を始められませんでした：") + maskIps(err) else failText(reach)
             } else reRegistered = false
             ui.post {
-                if (state != "connecting") return@post   // 待っている間に切られた
+                if (myGen != gen || state != "connecting") return@post   // 待っている間に切られた
+                confirmed = ms > 0; failure = why; pendingGen = -1
                 if (ms > 0) { state = "on"; latency = ms; lastUsageAt = 0; updCheckedAt = 0; resetLive(); fixVrKind(l) } else { state = "ng"; notice = why }
                 refresh()
+                startTick()
             }
         }.start()
     }
@@ -772,6 +813,7 @@ class MainActivity : Activity() {
 
     private fun disconnect() {
         RiftVpnService.stop(this)
+        gen++; following = false; confirmed = false; failure = null; stopping = true
         state = "off"; latency = 0; resetLive()
         refresh()
     }
@@ -798,6 +840,7 @@ class MainActivity : Activity() {
                 if (last != null && sec > 0.5 && sec < 30 && tx >= last[0] && rx >= last[1]) {
                     rateUp = (tx - last[0]) / sec
                     rateDown = (rx - last[1]) / sec
+                    showLive()
                 }
                 liveLast = longArrayOf(tx, rx); liveLastAt = now
             }
@@ -864,6 +907,7 @@ class MainActivity : Activity() {
         lastUsageAt = System.currentTimeMillis()
         val l = VlessLink.parse(prefs.link) ?: return
         val port = RiftVpnService.httpPort
+        val myGen = gen
         Thread {
             // 新しい版があるか（6 時間ごと）
             if (System.currentTimeMillis() - updCheckedAt > 6 * 3600_000L) {
@@ -890,6 +934,7 @@ class MainActivity : Activity() {
             val me = u.devices?.firstOrNull { it.h == myH }
             val ipc = me?.ipc; val ipcc = me?.ipcc
             var ipChanged = ipsNew
+            if (myGen != gen) return@Thread   // つなぎ直された後に新しい国だけを控えると、次に読んだとき「変わっていない」と見て、使われないままになる
             if (ipc != null && (ipc != seenIpc || ipcc != seenIpcc)) {
                 seenIpc = ipc; seenIpcc = ipcc
                 if (ipc != prefs.lastIpc) prefs.lastIpc = ipc
@@ -898,6 +943,7 @@ class MainActivity : Activity() {
                 android.util.Log.i("Riftgate", "ip country: " + ipc + (if (ipcc != null) " $ipcc" else "") + " -> rules " + (if (want == "") "all via relay" else want) + " (" + w + ")")
                 if (want != place) ipChanged = true
             }
+            if (myGen != gen) return@Thread   // 上と同じ
             val month = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
             prefs.lastUsed = u.used; prefs.lastCap = u.cap; prefs.lastMonth = month
             // ホストが「友達がいる国」を変えた：つないでいれば、つなぎ直して新しい決まりにする
@@ -908,6 +954,7 @@ class MainActivity : Activity() {
             // 画面を見ていないとき（裏に回している間）は返事を消さない（次に開いたときに出す）
             val more = if (shown) moreAnswerOnce(l, u)?.takeIf { it.first != "wait" } else null
             ui.post {
+                if (myGen != gen) return@post   // 読んでいる間に切られた・つなぎ直された（作り直す前の画面の返事で、新しい接続を止めない）
                 // 古いサーバーはこのあと消されるので、ほかのことより先に移る（まだ同じリンクを使っているときだけ）
                 if (moveTo != null && u.moveLink != null && state == "on" && VlessLink.parse(prefs.link)?.host == l.host) {
                     android.util.Log.i("Riftgate", "server moved: reconnecting with the new link")
@@ -933,11 +980,13 @@ class MainActivity : Activity() {
     // 中継を止めて、つなぎ直す（国の決まりが変わった・ホストが IP を変えたとき）
     private fun reconnect() {
         RiftVpnService.stop(this); state = "connecting"; latency = 0; refresh()
+        val myGen = ++gen
+        claim(myGen); confirmed = false
         // 前の VPN が止まってから（止まる前の「動いている」を新しいつながりと取り違えないように）
         Thread {
             val until = System.currentTimeMillis() + 5000
             while (RiftVpnService.running && System.currentTimeMillis() < until) Thread.sleep(100)
-            ui.post { if (state == "connecting") { state = "off"; begin() } }
+            ui.post { if (myGen == gen && state == "connecting") { state = "off"; begin() } }
         }.start()
     }
 }

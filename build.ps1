@@ -23,6 +23,19 @@ if ($hash -ne $zipSha) { Remove-Item $zip; throw "SHA256 mismatch: $hash" }
 if (Test-Path $xrayDir) { Remove-Item -Recurse -Force $xrayDir }
 Expand-Archive -Path $zip -DestinationPath $xrayDir
 
+# 利用者用の exe には圧縮して入れる（起動したときに広げる。client\Core.cs の Xray.Ensure）。sha256.txt は広げた後の中身を確かめるためのもの
+$sums = foreach ($n in 'xray.exe', 'geoip.dat', 'geosite.dat', 'wintun.dll') {
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $xrayDir $n))
+    $out = [IO.File]::Create((Join-Path $xrayDir "$n.gz"))
+    $gz = New-Object IO.Compression.GZipStream($out, [IO.Compression.CompressionLevel]::Optimal)
+    $gz.Write($bytes, 0, $bytes.Length)
+    $gz.Dispose(); $out.Dispose()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    "$n " + [Convert]::ToBase64String($sha.ComputeHash($bytes))
+    $sha.Dispose()
+}
+[IO.File]::WriteAllLines((Join-Path $xrayDir 'sha256.txt'), [string[]]$sums)
+
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 # 自分用（Riftgate）と友達用（RiftgateClient）の 2 つを作る

@@ -80,11 +80,8 @@ object Place {
     fun googleDirect(): Boolean {
         repeat(2) { round ->
             if (round > 0) Thread.sleep(1000)
-            val urls = listOf("https://www.google.com/generate_204", "https://www.youtube.com/generate_204")
-            val ok = java.util.concurrent.atomic.AtomicBoolean(false)
-            val ts = urls.map { u -> Thread { if (reach204(u)) ok.set(true) }.apply { start() } }
-            ts.forEach { it.join(10_000) }
-            if (ok.get()) return true
+            if (Net.firstOk(20_000, { if (reach204("https://www.google.com/generate_204")) 1 else -1 },
+                    { if (reach204("https://www.youtube.com/generate_204")) 1 else -1 }) > 0) return true
         }
         return false
     }

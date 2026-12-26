@@ -458,6 +458,7 @@ namespace RiftgateClient
             Task.Run(() =>
             {
                 int ms = -1, port = 0;
+                bool tunReady = true;   // 全局モードで、通信が TUN を通る状態になったか（全局モードでなければ、いつも true）
                 bool? reach = null;   // つながらなかったとき：サーバー（443 番）まで届いたか
                 string actError = null;
                 try { link = Register(invite, out actError); } catch (Exception ex) { Log.Write("register: " + ex.Message); }
@@ -488,6 +489,7 @@ namespace RiftgateClient
                     xray.ApiPort = Net.AnyFreePort();   // 今の速さを読む窓口（この PC の中だけ）
                     if (tun)
                     {
+                        tunReady = false;
                         // 漏れ止めは「DNS のポート（53・853）を止める」段階から始める（一番強い段階の「Windows の DNS クライアント」は
                         // ほかのソフトの WFP とぶつかりやすい）。前にうまくいった段階を覚えておき、そこから始める。
                         // ぶつかって始められないときは、さらに弱めてやり直す
@@ -502,6 +504,7 @@ namespace RiftgateClient
                             var err = xray.LastError ?? "";
                             if (ready)
                             {
+                                tunReady = true;
                                 if (S.TunLeakLevel != level) { S.TunLeakLevel = level; S.Save(); }
                                 break;
                             }
@@ -513,13 +516,14 @@ namespace RiftgateClient
                     }
                     else
                     {
-                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps, xray.ApiPort));
-                        System.Threading.Thread.Sleep(800);
+                        xray.Start(Xray.Config(link, port, Net.AnyFreePort(), S.VideoUuid, S.HomeApps, S.HomeSites, place, countryIps, xray.ApiPort), port);
                     }
+                    // 全局モードなのに通信が TUN を通らないなら、つながったことにしない（下の試しは HTTP の入口を使うので、TUN がだめでも通ってしまう）
+                    if (!tunReady) Log.Write("tun: not ready, giving up");
                     // 自分の xray が動いていて、そのポートを使っていることを確かめてから試す
-                    if (xray.Running && !Net.PortFree(port)) ms = Net.Test(port);
+                    if (tunReady && xray.Running && !Net.PortFree(port)) ms = Net.Test(port);
                     // 登録した直後は、サーバーが中継を入れ直し終わるまで（登録から 15 秒まで）2 秒ごとに試し直す
-                    while (ms <= 0 && xray.Running && !exiting && System.Diagnostics.Stopwatch.GetTimestamp() < settleUntil)
+                    while (ms <= 0 && tunReady && xray.Running && !exiting && System.Diagnostics.Stopwatch.GetTimestamp() < settleUntil)
                     {
                         System.Threading.Thread.Sleep(2000);
                         if (xray.Running && !exiting && !Net.PortFree(port)) ms = Net.Test(port);
@@ -529,7 +533,7 @@ namespace RiftgateClient
                 }
                 catch (Exception ex) { Log.Write("connect: " + ex.Message); }
                 // 終了するところなら、登録の控えは消さない（下の BeginInvoke で中継だけ止める）
-                if (ms <= 0 && !exiting && !(tun && !string.IsNullOrEmpty(xray.LastError)))
+                if (ms <= 0 && !exiting && tunReady && !(tun && !string.IsNullOrEmpty(xray.LastError)))
                 {
                     // 届かない：サーバーが無い・止まっている・IP が変わった。届く：リンクが古い・削除された・上限
                     reach = Net.TcpRtt(link.Host, link.Port, tun, 2) >= 0;
@@ -582,7 +586,7 @@ namespace RiftgateClient
                     {
                         xray.Stop();
                         state = "ng";
-                        notice = tun && !string.IsNullOrEmpty(xray.LastError) ? L.T("全局モードを開始できませんでした。ログを確認してください。") : FailText(reach);
+                        notice = !tunReady || tun && !string.IsNullOrEmpty(xray.LastError) ? L.T("全局モードを開始できませんでした。ログを確認してください。") : FailText(reach);
                     }
                     RefreshUi();
                 }));
@@ -615,8 +619,7 @@ namespace RiftgateClient
             {
                 int port = Net.AnyFreePort();
                 temp = new XrayProcess();
-                temp.Start(Xray.Config(invite, port, Net.AnyFreePort()));
-                System.Threading.Thread.Sleep(800);
+                temp.Start(Xray.Config(invite, port, Net.AnyFreePort()), port);
                 if (!temp.Running || Net.PortFree(port)) return invite;
                 string key;
                 lock (S) { key = S.DeviceKey(); S.Save(); }
@@ -1012,7 +1015,7 @@ namespace RiftgateClient
                     {
                         port = Net.AnyFreePort();
                         temp = new XrayProcess();
-                        temp.Start(Xray.Config(link, port, Net.AnyFreePort()));
+                        temp.Start(Xray.Config(link, port, Net.AnyFreePort()), port);
                         // 自分の xray がそのポートで動いていることを確かめてから聞く（ほかのプログラムに ID を渡さない）
                         if (!temp.Running || Net.PortFree(port)) throw new Exception("temporary xray not running");
                     }
@@ -1064,7 +1067,7 @@ namespace RiftgateClient
                 {
                     int port = Net.AnyFreePort();
                     temp = new XrayProcess();
-                    temp.Start(Xray.Config(link, port, Net.AnyFreePort()));
+                    temp.Start(Xray.Config(link, port, Net.AnyFreePort()), port);
                     // 自分の xray がそのポートで動いていることを確かめてから聞く
                     if (temp.Running && !Net.PortFree(port))
                     {

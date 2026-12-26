@@ -97,7 +97,7 @@ namespace RiftgateClient
             if (temp != null && temp.Running && port > 0) return port;
             port = Net.AnyFreePort();
             temp = new XrayProcess();
-            temp.Start(Xray.Config(link, port, Net.AnyFreePort()));
+            temp.Start(Xray.Config(link, port, Net.AnyFreePort()), port);
             return temp.Running && !Net.PortFree(port) ? port : 0;
         }
 

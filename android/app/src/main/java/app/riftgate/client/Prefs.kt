@@ -15,9 +15,15 @@ import javax.crypto.spec.GCMParameterSpec
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("riftgate", Context.MODE_PRIVATE)
 
+    // 元に戻したリンクは、暗号文が同じ間は覚えておく（画面の更新のたびに保管庫を使わないように）
+    @Volatile private var opened: Pair<String, String>? = null
     var link: String?
-        get() = sp.getString("link", null)?.let { Secret.open(it) }
-        set(v) { sp.edit().putString("link", v?.let { Secret.seal(it) }).apply() }
+        get() {
+            val sealed = sp.getString("link", null) ?: return null
+            opened?.let { if (it.first == sealed) return it.second }
+            return Secret.open(sealed)?.also { opened = sealed to it }
+        }
+        set(v) { opened = null; sp.edit().putString("link", v?.let { Secret.seal(it) }).apply() }
 
     var lang: String?
         get() = sp.getString("lang", null)

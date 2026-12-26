@@ -33,9 +33,9 @@ object Net {
         return c
     }
 
-    private fun get204(port: Int, url: String): Int {
+    private fun get204(port: Int, url: String, timeoutMs: Int = 8000): Int {
         val sw = System.nanoTime()
-        val c = open(port, url, 8000)
+        val c = open(port, url, timeoutMs)
         return try {
             if (c.responseCode == 204) ((System.nanoTime() - sw) / 1_000_000).toInt().coerceAtLeast(1) else -1
         } catch (e: Exception) {
@@ -55,15 +55,32 @@ object Net {
     }
 
     // 中継を通ってネットに出られるか。出られれば往復の時間（ミリ秒）、だめなら -1。
-    // 最初の 1 回は準備（つなぎ始め）を含むので、2 回目を測る。YouTube がだめなら Google でも試す
+    // 最初の 1 回は準備（つなぎ始め）を含むので、2 回目を測る（3 秒で測れなければ 1 回目の値）。
+    // YouTube と Google を順に試すと、だめな方の時間切れを待つので、同時に試す
     fun test(port: Int): Int {
-        for (url in listOf("http://www.youtube.com/generate_204", "http://www.google.com/generate_204")) {
-            for (round in 0 until 3) {
-                if (get204(port, url) > 0) {
-                    val ms = get204(port, url)
-                    if (ms > 0) return ms
-                }
-            }
+        for (round in 0 until 3) {
+            if (round > 0) Thread.sleep(1000)
+            val ms = firstOk(15_000, { measure(port, "http://www.youtube.com/generate_204") }, { measure(port, "http://www.google.com/generate_204") })
+            if (ms > 0) return ms
+        }
+        return -1
+    }
+
+    private fun measure(port: Int, url: String): Int {
+        val first = get204(port, url)
+        if (first <= 0) return -1
+        val second = get204(port, url, 3000)
+        return if (second > 0) second else first
+    }
+
+    // 同時に試し、最初に成功したもの（0 より大きい値）を、残りを待たずに返す。どれもだめ・時間切れなら -1
+    internal fun firstOk(timeoutMs: Long, vararg tries: () -> Int): Int {
+        val done = java.util.concurrent.LinkedBlockingQueue<Int>()
+        for (t in tries) Thread { done.put(try { t() } catch (e: Throwable) { -1 }) }.start()
+        val until = System.nanoTime() + timeoutMs * 1_000_000
+        repeat(tries.size) {
+            val ms = done.poll(until - System.nanoTime(), java.util.concurrent.TimeUnit.NANOSECONDS) ?: return -1
+            if (ms > 0) return ms
         }
         return -1
     }

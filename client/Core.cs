@@ -1094,23 +1094,29 @@ namespace RiftgateClient
             foreach (var old in Directory.GetFiles(Dir, "*.old-*")) try { File.Delete(old); } catch { }   // 前に入れ替えたときにどかしたもの
             var names = new List<string> { "xray.exe", "geoip.dat", "geosite.dat" };
             if (Admin.IsElevated) names.Add("wintun.dll");
+            // 「名前 SHA256」の一覧（build.ps1 が作る）。中身が同じなら、広げずに済ませる
+            var sums = Encoding.ASCII.GetString(Resource("bin.sha256.txt")).Split('\n').Select(x => x.Trim().Split(' ')).Where(x => x.Length == 2).ToDictionary(x => x[0], x => x[1]);
             foreach (var name in names)
             {
-                using (var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("bin." + name))
-                {
-                    var bytes = new byte[st.Length];
-                    int read = 0;
-                    while (read < bytes.Length) { int n = st.Read(bytes, read, bytes.Length - read); if (n <= 0) throw new EndOfStreamException(); read += n; }
-                    var path = Path.Combine(Dir, name);
-                    if (File.Exists(path) && Sha(File.ReadAllBytes(path)) == Sha(bytes)) continue;
-                    KillStale();
-                    // 使われていて上書きできないとき（ほかの人のログオンで動いているなど）も入れ替えられるよう、名前を変えてどかしてから置く
-                    var tmp = path + ".new";
-                    File.WriteAllBytes(tmp, bytes);
-                    if (File.Exists(path)) File.Move(path, path + ".old-" + Guid.NewGuid().ToString("N"));
-                    File.Move(tmp, path);
-                }
+                var path = Path.Combine(Dir, name);
+                if (File.Exists(path) && Sha(File.ReadAllBytes(path)) == sums[name]) continue;
+                byte[] bytes;
+                using (var gz = new System.IO.Compression.GZipStream(new MemoryStream(Resource("bin." + name + ".gz")), System.IO.Compression.CompressionMode.Decompress))
+                using (var m = new MemoryStream()) { gz.CopyTo(m); bytes = m.ToArray(); }
+                if (Sha(bytes) != sums[name]) throw new InvalidDataException(name);
+                KillStale();
+                // 使われていて上書きできないとき（ほかの人のログオンで動いているなど）も入れ替えられるよう、名前を変えてどかしてから置く
+                var tmp = path + ".new";
+                File.WriteAllBytes(tmp, bytes);
+                if (File.Exists(path)) File.Move(path, path + ".old-" + Guid.NewGuid().ToString("N"));
+                File.Move(tmp, path);
             }
+        }
+
+        static byte[] Resource(string name)
+        {
+            using (var st = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var m = new MemoryStream()) { st.CopyTo(m); return m.ToArray(); }
         }
 
         static string Sha(byte[] b) { using (var s = SHA256.Create()) return Convert.ToBase64String(s.ComputeHash(b)); }
@@ -1431,10 +1437,8 @@ namespace RiftgateClient
             for (int round = 0; round < 2; round++)
             {
                 if (round > 0) System.Threading.Thread.Sleep(1000);
-                var a = System.Threading.Tasks.Task.Run(() => Reach204("https://www.google.com/generate_204"));
-                var b = System.Threading.Tasks.Task.Run(() => Reach204("https://www.youtube.com/generate_204"));
-                System.Threading.Tasks.Task.WaitAll(a, b);
-                if (a.Result || b.Result) return true;
+                if (Net.FirstOk(() => Reach204("https://www.google.com/generate_204") ? 1 : -1,
+                                () => Reach204("https://www.youtube.com/generate_204") ? 1 : -1) > 0) return true;
             }
             return false;
         }
@@ -1633,7 +1637,9 @@ namespace RiftgateClient
             else Directory.CreateDirectory(dir, sec);
         }
 
-        public void Start(string json)
+        // waitPort：設定の中の入口のポート。渡すと、この Xray がそこで待ち受けを始めたらすぐ戻る（最大 5 秒。途中で終わったときもすぐ戻る）。
+        // 渡さなければ（全局モード）、決まった 1 秒だけ待つ
+        public void Start(string json, int waitPort = 0)
         {
             Stop();
             PrepareConfigDir();
@@ -1659,9 +1665,21 @@ namespace RiftgateClient
             Native.KillWithUs(proc);
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
-            // Xray は起動してすぐに設定を読む。読み終わるのを少し待ってから消す
-            System.Threading.Thread.Sleep(1000);
+            // Xray は起動してすぐに設定を読む。読み終わってから消す（待ち受けを始めていれば、もう読み終わっている）
+            if (waitPort == 0) System.Threading.Thread.Sleep(1000);
+            else WaitListening(proc, waitPort);
             DeleteConfig();
+        }
+
+        static void WaitListening(Process p, int port)
+        {
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                int pid = p.Id;
+                while (sw.ElapsedMilliseconds < 5000 && !p.HasExited && !Net.ListeningBy(port, pid)) System.Threading.Thread.Sleep(30);
+            }
+            catch (InvalidOperationException) { }   // 待っている間に Stop された
         }
 
         // 環境変数は、決まったものだけを渡す（XRAY_LOCATION_CONFDIR などで、管理者の Xray に別の設定を読ませられないように）
@@ -2384,26 +2402,64 @@ namespace RiftgateClient
         {
             for (int i = 0; i < 3; i++)
             {
-                try
-                {
-                    int first;
-                    try { first = Get204(port, "a"); }
-                    catch (Exception ex)
-                    {
-                        // YouTube だけが通らない（サーバーの YouTube 用の出口の不調など）ときも、ほかが通れば「つながった」とする
-                        Log.Write("test: youtube: " + ex.Message);
-                        first = Get204(port, "g", "https://www.google.com/generate_204");
-                    }
-                    if (first < 0) continue;
-                    // 1 回目は Xray が「どのアプリの通信か」を調べる準備で数秒かかることがあるので、
-                    // つながったら、新しい接続でもう一度測った値を「延迟」にする（測れなければ 1 回目の値）
-                    int second;
-                    try { second = Get204(port, Guid.NewGuid().ToString()); } catch { second = -1; }
-                    return second > 0 ? second : first;
-                }
-                catch (Exception ex) { Log.Write("test: " + ex.Message); System.Threading.Thread.Sleep(1500); }
+                if (i > 0) System.Threading.Thread.Sleep(1500);
+                // YouTube だけが通らない（サーバーの YouTube 用の出口の不調など）ときも、ほかが通れば「つながった」とする。
+                // 順に試すと、だめな方の時間切れ（10 秒）を待つので、同時に試す
+                int ms = FirstOk(() => Measure(port, "youtube", "https://www.youtube.com/generate_204"),
+                                 () => Measure(port, "google", "https://www.google.com/generate_204"));
+                if (ms > 0) return ms;
             }
             return -1;
+        }
+
+        static int Measure(int port, string name, string url)
+        {
+            int first;
+            try { first = Get204(port, Guid.NewGuid().ToString(), url); }
+            catch (Exception ex) { Log.Write("test: " + name + ": " + ex.Message); return -1; }
+            if (first < 0) return -1;
+            // 1 回目は Xray が「どのアプリの通信か」を調べる準備で数秒かかることがあるので、
+            // つながったら、新しい接続でもう一度測った値を「延迟」にする（3 秒で測れなければ 1 回目の値）
+            try { int second = Get204(port, Guid.NewGuid().ToString(), url, 3000); return second > 0 ? second : first; }
+            catch { return first; }
+        }
+
+        // 同時に試し、最初に成功したもの（0 より大きい値）を、残りを待たずに返す。どれもだめなら -1
+        public static int FirstOk(params Func<int>[] tries)
+        {
+            var left = tries.Select(f => System.Threading.Tasks.Task.Run(() => { try { return f(); } catch { return -1; } })).ToList();
+            while (left.Count > 0)
+            {
+                int i = System.Threading.Tasks.Task.WaitAny(left.ToArray());
+                if (left[i].Result > 0) return left[i].Result;
+                left.RemoveAt(i);
+            }
+            return -1;
+        }
+
+        [DllImport("iphlpapi.dll")]
+        static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sort, int family, int tableClass, uint reserved);
+
+        // そのプロセスが、127.0.0.1（または全部のアドレス）のそのポートで待ち受けているか
+        public static bool ListeningBy(int port, int pid)
+        {
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 3, 0);   // 2 = IPv4、3 = 待ち受けだけ（プロセス番号つき）
+            size += 4096;   // 大きさを聞いてから読むまでに増えた分
+            var buf = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetExtendedTcpTable(buf, ref size, false, 2, 3, 0) != 0) return false;
+                int n = Marshal.ReadInt32(buf);
+                for (int i = 0, row = 4; i < n; i++, row += 24)   // 1 行：状態・自分のアドレス・自分のポート・相手のアドレス・相手のポート・プロセス番号
+                {
+                    uint addr = (uint)Marshal.ReadInt32(buf, row + 4);
+                    int p = (Marshal.ReadByte(buf, row + 8) << 8) | Marshal.ReadByte(buf, row + 9);
+                    if (p == port && Marshal.ReadInt32(buf, row + 20) == pid && (addr == 0x0100007F || addr == 0)) return true;
+                }
+                return false;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
         }
 
         // つないでいる間に、ときどき測り直す「遅延」（つないだときと同じ測り方：新しい接続で 1 回。YouTube がだめなら Google）。だめなら -1
@@ -2418,12 +2474,12 @@ namespace RiftgateClient
         }
 
         // group：.NET が接続を使い回さないように、測るたびに別の名前にする
-        static int Get204(int port, string group, string url = "https://www.youtube.com/generate_204")
+        static int Get204(int port, string group, string url, int timeoutMs = 10000)
         {
             var sw = Stopwatch.StartNew();
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Proxy = new WebProxy("127.0.0.1", port);
-            req.Timeout = 10000;
+            req.Timeout = timeoutMs;
             req.ConnectionGroupName = group;
             req.KeepAlive = false;
             using (var res = (HttpWebResponse)req.GetResponse())
@@ -2445,10 +2501,13 @@ namespace RiftgateClient
                 {
                     var tun = System.Linq.Enumerable.FirstOrDefault(System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces(),
                         n => n.Name == "Riftgate" || n.Description.StartsWith("Riftgate"));
-                    if (tun != null && tun.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
-                        GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("8.8.8.8").GetAddressBytes(), 0), out var idx) == 0 &&
-                        idx == tun.GetIPProperties().GetIPv4Properties().Index)
-                        return true;
+                    // どれか 1 つでも TUN を通ればよい（加速器などが、よく使う DNS の宛先だけを別の道にしていることがあるため）。最後は、どこにも使われない説明用の宛先
+                    if (tun != null && tun.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
+                    {
+                        int tunIdx = tun.GetIPProperties().GetIPv4Properties().Index;
+                        foreach (var ip in new[] { "8.8.8.8", "1.1.1.1", "198.51.100.1" })
+                            if (GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0), out var idx) == 0 && idx == tunIdx) return true;
+                    }
                 }
                 catch { }
                 System.Threading.Thread.Sleep(500);

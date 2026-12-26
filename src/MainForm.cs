@@ -419,11 +419,11 @@ namespace Riftgate
             lnkShowIp.Visible = S.Current != null;
             lnkShowIp.Text = showIp ? L.T("IP を隠す") : L.T("IP を表示");
             if (manual)
-                lblSrv.Text = L.F("自分で用意したサーバー　IP：{0}（{1}）\n月の通信量の枠：{2} GB", ipText, S.Current.SshUser ?? "root", S.PlanBandwidthGb);
+                lblSrv.Text = L.F("自分で用意したサーバー　IP：{0}（{1}）\n月の通信量の枠：{2} / {3} GB", ipText, S.Current.SshUser ?? "root", UsedGb(S.Friends.Sum(f => f.UsedBytes)), S.PlanBandwidthGb);
             else if (S.Current == null)
                 lblSrv.Text = L.T("まだサーバーがありません。場所を選んで「サーバーを作る」を押してください。\n利用者とこの PC の両方に近い場所がおすすめです。");
             else
-                lblSrv.Text = L.F("場所：{0}　IP：{1}\n作った日時：{2}", S.Current.RegionName ?? S.Current.Region ?? "－", ipText, S.Current.CreatedAt);
+                lblSrv.Text = L.F("場所：{0}　IP：{1}\n作った日時：{2}　月の通信量の枠：{3} / {4} GB", S.Current.RegionName ?? S.Current.Region ?? "－", ipText, S.Current.CreatedAt, UsedGb(S.Friends.Sum(f => f.UsedBytes)), S.PlanBandwidthGb);
 
             var sel = lvFriends.SelectedIndices.Cast<int>().ToList();
             lvFriends.BeginUpdate();
@@ -433,9 +433,7 @@ namespace Riftgate
                 var state = FriendState(f, out var color);
                 // 手で決めた上限には「*」を付ける
                 // 「1400 / 675 GB」の形（どちらも GB のときは単位を 1 つにして、列の幅に収める）
-                // 1 GB 未満も GB で出す（「947 MB / 1000 GB*」だと列に収まらないため）。少しでも使っていれば 0 にはしない
-                string used = f.UsedBytes >= 1e9 ? Gb(f.UsedBytes) : f.UsedBytes <= 0 ? "0" : (f.UsedBytes / 1e9).ToString(f.UsedBytes < 10_000_000 ? "0.000" : "0.00");
-                var it = new ListViewItem(new[] { f.Name, state, CountryText(f), SpeedText(f), ExitText(f), FmtSize(f.TodayBytes), used + " / " + Gb(S.CapBytes(f)) + " GB" + (f.CapGb.HasValue ? "*" : "") });
+                var it = new ListViewItem(new[] { f.Name, state, CountryText(f), SpeedText(f), ExitText(f), FmtSize(f.TodayBytes), UsedGb(f.UsedBytes) + " / " + Gb(S.CapBytes(f)) + " GB" + (f.CapGb.HasValue ? "*" : "") });
                 it.UseItemStyleForSubItems = false;
                 it.SubItems[1].ForeColor = Theme.Fix(color);
                 lvFriends.Items.Add(it);
@@ -686,7 +684,9 @@ namespace Riftgate
             lblStatus.ForeColor = Theme.Fix(c);
             lblDetail.Text = detail;
             var tip = "Riftgate - " + title.TrimStart('●', ' ');
-            tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+            // 画面を開かなくても、カーソルを合わせれば今月の合計が分かるように。全部で 63 文字までなので、長ければ状態の文のほうを切る
+            var use = S.Current == null ? "" : "\n" + L.F("今月：{0} / {1} GB", UsedGb(S.Friends.Sum(f => f.UsedBytes)), S.PlanBandwidthGb);
+            tray.Text = (tip.Length > 63 - use.Length ? tip.Substring(0, 63 - use.Length) : tip) + use;
         }
 
         int SelIndex => lvFriends.SelectedIndices.Count > 0 ? lvFriends.SelectedIndices[0] : -1;
@@ -1169,6 +1169,8 @@ namespace Riftgate
                 dlg.ShowDialog(this);
         }
 
+        // 1 GB 未満も GB で出す（「947 MB / 1000 GB*」だと列に収まらないため）。少しでも使っていれば 0 にはしない
+        static string UsedGb(long b) => b >= 1e9 ? Gb(b) : b <= 0 ? "0" : (b / 1e9).ToString(b < 10_000_000 ? "0.000" : "0.00");
         static string Gb(long bytes) => (bytes / 1e9).ToString(bytes < 10e9 ? "0.0" : "0");
 
         // 1 GB 未満は MB で出す（「0.0 GB」だと使ったのか分からないため）
