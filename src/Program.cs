@@ -53,6 +53,7 @@ namespace Riftgate
                     MessageBox.Show(L.T("Riftgate はもう起動しています。"), "Riftgate", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
+                Log.Clean();
                 AppUpdate.CleanUp();   // 更新で入れ替えたあとの古い版を消す
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);

@@ -1171,7 +1171,13 @@ namespace RiftgateClient
         // ゲーム（VRChat）の通信先。中継を通さず直接つなぐ（本人の加速器が効くように。中継の通信量も減らない）
         static readonly string[] GameDomains = { "vrchat.com", "vrchat.cloud", "vrchat.net", "vrcdn.cloud", "vrcdn.live", "vrcdn.video", "exitgames.com", "photonengine.io", "photonengine.com" };
         // Windows のプロキシ設定の「プロキシを使わない宛先」用（末尾は ;）
-        public static string GameBypassHosts => string.Concat(GameDomains.Select(d => d + ";*." + d + ";"));
+        public static string GameBypassHosts => BypassHosts(GameDomains);
+        static string BypassHosts(string[] domains) => string.Concat(domains.Select(d => d + ";*." + d + ";"));
+
+        // 中継を通すと開けないサイト。どの国の決まりでも、両方のモードで直接つなぐ（Android の XrayConfig.kt の DIRECT_SITES と同じに保つ）
+        static readonly string[] DirectSites = { "avtrdb.com" };
+        public static string DirectBypassHosts => BypassHosts(DirectSites);
+        static object DirectSitesRule() => D("domain", DirectSites.Select(d => "domain:" + d).ToArray(), "outboundTag", "direct");
 
         // QQ・WeChat などは、必ず本人の本当の IP から出す（日本の IP から見えると、いつもと違う場所からのログインとして怪しまれるため）。
         // exe の名前は大文字・小文字を区別するので、よくある書き方を並べる
@@ -1254,6 +1260,7 @@ namespace RiftgateClient
             var outbounds = new List<object> { Proxy(l), D("tag", "direct", "protocol", "freedom"), D("tag", "block", "protocol", "blackhole") };
             outbounds.AddRange(VideoOutbound(l, videoUuid));
             var rules = VideoRule(videoUuid, apps, sites);
+            rules.Add(DirectSitesRule());
             rules.AddRange(PlaceDirect(place, countryIps));
             return Json.Write(WithStats(D(
                 "log", D("loglevel", "error", "access", "none"),
@@ -1297,6 +1304,7 @@ namespace RiftgateClient
                 D("process", AcceleratorApps, "outboundTag", "direct"),
             };
             rules.AddRange(VideoRule(videoUuid, apps, sites));
+            rules.Add(DirectSitesRule());
             rules.AddRange(PlaceDirect(place, countryIps));
             var outbounds = new List<object> { Proxy(l), D("tag", "direct", "protocol", "freedom", "settings", D("domainStrategy", "UseIPv4")),
                                                D("tag", "block", "protocol", "blackhole"), D("tag", "dns-out", "protocol", "dns") };
@@ -1768,11 +1776,11 @@ namespace RiftgateClient
         public static string Addr(int port) => "127.0.0.1:" + port;
         // テスト用：Windows の設定を変えない
         public static bool Disabled => Environment.GetEnvironmentVariable("RIFTGATE_CLIENT_NO_SYSPROXY") == "1";
-        // 中継を通さない宛先。家の中のアドレスと、gameDirect（中国の決まり）のときはゲーム（VRChat）の通信先も：
+        // 中継を通さない宛先。家の中のアドレスと、中継を通すと開けないサイト、gameDirect（中国の決まり）のときはゲーム（VRChat）の通信先も：
         // 加速器を使うときは、ゲーム本体が直接つなぐ方が速く、中継の通信量も減らない。
         // ゲームの中の動画は、どちらにしても全局モード（このプロキシ設定を使わない）が要るので、ここでは関係ない
         static string Bypass(bool gameDirect) => "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;169.254.*;" +
-                              (gameDirect ? Xray.GameBypassHosts : "") + "<local>";
+                              Xray.DirectBypassHosts + (gameDirect ? Xray.GameBypassHosts : "") + "<local>";
 
         [DllImport("wininet.dll", SetLastError = true)]
         static extern bool InternetSetOption(IntPtr h, int option, IntPtr buf, int len);

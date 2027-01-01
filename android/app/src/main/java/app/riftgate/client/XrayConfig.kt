@@ -57,6 +57,9 @@ object XrayConfig {
         "routing" to obj("domainStrategy" to "AsIs", "rules" to JSONArray(httpRules())),
     ).toString()
 
+    // 中継を通すと開けないサイト。どの国の決まりでも直接つなぐ（Windows の client/Core.cs の DirectSites と同じに保つ）
+    private val DIRECT_SITES = arr("domain:avtrdb.com")
+
     // place：友達がいる国（Place.decide で決める。その国のサイトは直接。"" = 全部中継）。countryIps：その国の IP の範囲（中国・ロシア・イラン以外）
     private val GENERIC_TLDS = setOf("AC", "AD", "AI", "AM", "AS", "BZ", "CC", "CD", "CO", "CX", "DJ", "FM", "GG", "GL", "IM", "IO", "IS", "LA", "LI", "LY",
         "MD", "ME", "MS", "MU", "NU", "PW", "SC", "SH", "SO", "ST", "SU", "TK", "TO", "TV", "VC", "VG", "WS")
@@ -102,6 +105,7 @@ object XrayConfig {
             // 中継サーバーそのものへの通信は直接
             if (hostIsIp) obj("ip" to arr(l.host), "outboundTag" to "direct") else obj("domain" to arr("full:" + l.host), "outboundTag" to "direct"),
         )) rules.put(r)
+        rules.put(obj("domain" to DIRECT_SITES, "outboundTag" to "direct"))
         // 友達がいる国のサイトは直接（銀行・役所・買い物などが、いつもの国の IP から見えるように）。全部中継のときは家の中（LAN）だけ直接
         for (r in placeDirect(place, countryIps)) rules.put(r)
         val http = httpIn(httpPort).put("sniffing", obj("enabled" to true, "destOverride" to arr("http", "tls"), "routeOnly" to true))

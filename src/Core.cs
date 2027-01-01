@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace Riftgate
@@ -53,8 +54,13 @@ namespace Riftgate
     {
         static JavaScriptSerializer S() => new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         public static string Write(object o) => S().Serialize(o);
-        public static T Read<T>(string s) => S().Deserialize<T>(s);
-        public static Dictionary<string, object> Obj(string s) => S().Deserialize<Dictionary<string, object>>(s);
+        public static T Read<T>(string s)
+        {
+            try { return S().Deserialize<T>(s); }
+            // 元のエラーの文には読もうとした中身（秘密鍵など）が丸ごと入り、ログに残るので、種類だけを伝える
+            catch (Exception ex) { throw new FormatException("JSON: " + ex.GetType().Name); }
+        }
+        public static Dictionary<string, object> Obj(string s) => Read<Dictionary<string, object>>(s);
     }
 
     public class Friend
@@ -645,9 +651,34 @@ namespace Riftgate
         static readonly object Lock = new object();
         public static event Action<string> Line;
 
+        // 利用者の ID と登録の印は、知っていればその利用者としてつなげるので、ログに書かない（失敗したとき、サーバーの返事が丸ごとエラーの文に入ることがある）
+        static readonly Regex Reply = new Regex(@"\{""(stat|req)"":.*", RegexOptions.Compiled);   // 通信量係の返事（1 行）
+        static readonly Regex BadJson = new Regex(@"\(\d+\): ?[\{\[].*", RegexOptions.Compiled);   // 前の版が書いた、JSON を読めなかったときのエラー（中身が丸ごと入っている）
+        static readonly Regex Uuid = new Regex(@"\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        static readonly Regex Key = new Regex(@"\b[0-9a-f]{16}\b", RegexOptions.Compiled);
+        public static string Mask(string s) => string.IsNullOrEmpty(s) ? s : Key.Replace(Uuid.Replace(Reply.Replace(BadJson.Replace(s, "{…}"), "{…}"), "$1-****"), "****");
+
+        // 前の版が書いた分を伏せ直す（起動したときに 1 回）。途中で止まっても元のログが消えないよう、別のファイルに書いてから入れ替える
+        public static void Clean()
+        {
+            lock (Lock)
+            {
+                try
+                {
+                    if (!File.Exists(Paths.LogFile)) return;
+                    var old = File.ReadAllText(Paths.LogFile, Encoding.UTF8);
+                    var masked = Mask(old);
+                    if (masked == old) return;
+                    File.WriteAllText(Paths.LogFile + ".tmp", masked, Encoding.UTF8);
+                    File.Replace(Paths.LogFile + ".tmp", Paths.LogFile, null);
+                }
+                catch { }
+            }
+        }
+
         public static void Write(string msg)
         {
-            var line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + msg;
+            var line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + Mask(msg);
             lock (Lock)
             {
                 try

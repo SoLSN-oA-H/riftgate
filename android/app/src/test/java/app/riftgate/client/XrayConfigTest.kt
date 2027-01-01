@@ -42,6 +42,15 @@ class XrayConfigTest {
 
     @Test fun tunHasLockedEntrance() = check(XrayConfig.tun(link, 12345), "tun")
 
+    // 中継を通すと開けないサイトは、どの国の決まりでも直接
+    @Test fun directSitesEverywhere() {
+        for (place in listOf("", "CN", "RU", "IR", "JP", "TV")) {
+            val rules = JSONObject(XrayConfig.tun(link, 12345, place = place)).getJSONObject("routing").getJSONArray("rules")
+            val r = (0 until rules.length()).map { rules.getJSONObject(it) }.single { it.optString("domain").contains("avtrdb.com") }
+            assertEquals("direct", r.getString("outboundTag"))
+        }
+    }
+
     // 中国以外：中国のサイト・テンセントを直接にしない、中国の DNS を使わない。家の中（LAN）だけ直接
     @Test fun tunOutsideChina() {
         val a = XrayConfig.tun(link, 12345, place = "")
